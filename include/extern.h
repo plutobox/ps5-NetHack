@@ -871,6 +871,9 @@ extern int breakobj(struct obj *, coordxy, coordxy, boolean, boolean) NONNULLARG
 extern boolean breaktest(struct obj *) NONNULLARG1;
 extern boolean walk_path(coord *, coord *,
                          boolean(*)(void *, coordxy, coordxy), genericptr_t) NONNULLARG12;
+extern void calc_othrow_ranges(struct obj *, enum toss_types,
+                                       const struct throw_and_return_weapon *,
+                                       boolean, int *, int *);
 
 /* ### drawing.c ### */
 
@@ -2033,7 +2036,8 @@ extern int dosuspend(void);
 extern void nt_regularize(char *);
 extern int(*nt_kbhit)(void);
 extern void Delay(int);
-boolean get_user_home_folder(char *, size_t);
+extern boolean get_user_home_folder(char *, size_t);
+extern boolean WindowsTerminalActive(void);
 # ifdef CRASHREPORT
 struct CRctxt;
 extern struct CRctxt *ctxp;
@@ -2205,6 +2209,7 @@ extern void tty_ibmgraphics_fixup(void);
 #ifdef WIN32CON
 extern const char *win32con_topl_fixup(const char *);
 #endif
+extern boolean wincon_WindowsTerminalActive(void);
 #endif /* WIN32 */
 
 /* ### o_init.c ### */
@@ -3927,6 +3932,7 @@ extern int wiz_show_wmodes(void);
 extern int wiz_smell(void);
 extern int wiz_telekinesis(void);
 extern int wiz_where(void);
+extern int wiz_throwranges(void);
 extern int wiz_wish(void);
 extern void makemap_remove_mons(void);
 extern void wiz_levltyp_legend(void);
