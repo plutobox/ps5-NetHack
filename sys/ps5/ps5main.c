@@ -107,6 +107,33 @@ static const SDL_Keycode stick_keys[3][3] = {
 #define REPEAT_DELAY_MS 350
 #define REPEAT_RATE_MS 110
 
+/* Timing (debug builds, PS5_SCREENSHOT): per frame, the upload and the
+ * swap; per key, how long from NetHack taking it to the screen showing the
+ * result; and gaps in reading the pad.  One log line on /data costs about
+ * 70 ms, so release builds write none. */
+#ifdef PS5_SCREENSHOT
+#define PERF_LOG 1
+#else
+#define PERF_LOG 0
+#endif
+static Uint64 perf_upload, perf_swap, perf_key, last_pad_read;
+static long perf_upload_px;
+static int perf_presents;               /* frames since the key */
+
+static double perf_ms(Uint64 ticks)
+{
+    return ticks * 1000.0 / (double) SDL_GetPerformanceFrequency();
+}
+
+static void note_pad_read(void)
+{
+    Uint64 now = SDL_GetPerformanceCounter();
+
+    if (PERF_LOG && last_pad_read && perf_ms(now - last_pad_read) > 60)
+        printf("perf: pad not read for %.1f ms\n", perf_ms(now - last_pad_read));
+    last_pad_read = now;
+}
+
 static SDL_mutex *rep_lock;
 static SDL_Keycode rep_key;     /* key currently auto-repeating, or 0 */
 static Uint32 rep_next;         /* SDL_GetTicks() of next repeat */
@@ -214,17 +241,74 @@ static int repeat_due(void)
  * single press on the d-pad moved twice. */
 static void refresh_hints(void);
 
+#ifdef PS5_SCREENSHOT
+static void save_screenshot(void);
+#endif
 int __real_SDL_PollEvent(SDL_Event *e);
 int __wrap_SDL_PollEvent(SDL_Event *e)
 {
-    if (__real_SDL_PollEvent(e))
+    note_pad_read();
+    if (__real_SDL_PollEvent(e)) {
+        if (e->type == SDL_KEYDOWN || e->type == SDL_TEXTINPUT) {
+            if (!perf_key) { /* NetHack takes a key */
+                perf_key = SDL_GetPerformanceCounter();
+                perf_presents = 0;
+                perf_upload = perf_swap = 0;
+                perf_upload_px = 0;
+            }
+        }
         return 1;
+    }
     if (repeat_due())
         return __real_SDL_PollEvent(e);
-    /* waiting for a key: the screen was last drawn mid-turn, perhaps for
-     * another context than the one now asking */
+    /* waiting for a key: show the frame drawn since, and the hints */
     refresh_hints();
+#ifdef PS5_SCREENSHOT
+    if (!perf_key)
+        save_screenshot();
+#endif
+    /* Waiting with nothing to do: the last key is done.  One line for it:
+     * the whole time, the frames shown, and the upload and swap in them. */
+    if (perf_key) {
+        Uint64 now = SDL_GetPerformanceCounter();
+
+        if (PERF_LOG)
+            printf("perf: key done in %.1f ms: %d frames, upload %.1f ms of "
+                   "%ld px, swap %.1f ms\n", perf_ms(now - perf_key),
+                   perf_presents, perf_ms(perf_upload), perf_upload_px,
+                   perf_ms(perf_swap));
+        perf_key = 0;
+        if (last_pad_read) /* the line's own write is not a gap */
+            last_pad_read += SDL_GetPerformanceCounter() - now;
+    }
     return 0;
+}
+
+/* PDCurses waits for a key in naps of 50 ms (getch), and animations nap
+ * too.  The pad is read only when SDL pumps events, so a press and release
+ * inside one nap would never be seen: nap in steps of 4 ms that read it,
+ * and wake as soon as there is a key.  The frame drawn so far is shown
+ * first. */
+void __real_PDC_napms(int ms);
+void __wrap_PDC_napms(int ms)
+{
+    Uint32 end = SDL_GetTicks() + (ms > 0 ? (Uint32) ms : 0);
+
+    refresh_hints();
+    for (;;) {
+        Uint32 now;
+
+        note_pad_read();
+        SDL_PumpEvents();
+        repeat_due();
+        if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0)
+            break;
+        now = SDL_GetTicks();
+        if (SDL_TICKS_PASSED(now, end))
+            break;
+        SDL_Delay(end - now < 4 ? end - now : 4);
+    }
+    __real_PDC_napms(0); /* PDCurses's own: blinking, and its update */
 }
 #else
 /* Timer thread for the payload. */
@@ -409,6 +493,12 @@ static const char *player_name(void)
     int user = -1;
     char *c;
 
+#ifdef PS5_SCREENSHOT
+    /* Debug builds are driven by scripts: their own game, never the
+     * player's (whose save and lock go by the PSN name). */
+    (void) name, (void) user, (void) c;
+    return "perftest";
+#endif
     sceUserServiceInitialize(NULL); /* fails harmlessly if already done */
     if (sceUserServiceGetForegroundUser(&user) != 0
         || sceUserServiceGetUserName(user, name, sizeof name) != 0
@@ -449,6 +539,22 @@ static PFNGLBINDVERTEXARRAYPROC gl_BindVertexArray;
 static PFNGLDRAWARRAYSPROC gl_DrawArrays;
 static PFNGLVIEWPORTPROC gl_Viewport;
 static PFNGLACTIVETEXTUREPROC gl_ActiveTexture;
+/* The mapped-buffer presenter (OpenGL 4.4): optional, see setup_frame_buffer. */
+static PFNGLGENBUFFERSPROC gl_GenBuffers;
+static PFNGLBINDBUFFERPROC gl_BindBuffer;
+static PFNGLBINDBUFFERBASEPROC gl_BindBufferBase;
+static PFNGLBUFFERSTORAGEPROC gl_BufferStorage;
+static PFNGLMAPBUFFERRANGEPROC gl_MapBufferRange;
+static PFNGLMEMORYBARRIERPROC gl_MemoryBarrier;
+static PFNGLUNIFORM2IPROC gl_Uniform2i;
+static PFNGLDELETEPROGRAMPROC gl_DeleteProgram;
+static Uint8 *frame_pixels;     /* the frame, in GPU-visible memory; or NULL */
+/* PDCurses hands over changed rectangles many times in one turn (whenever
+ * its list of 200 fills): they are copied at once and shown once, when the
+ * game next waits (for a key, or a nap in an animation), or after 50 ms of
+ * a long action, never once per batch: each frame waits for the display. */
+static int frame_pending;
+static Uint32 last_present;
 
 #define GL_LOAD(var, name) \
     ((var = (void *) SDL_GL_GetProcAddress(name)) != NULL)
@@ -469,6 +575,27 @@ static const char *fragment_source =
     "out vec4 colour;\n"
     "void main() { colour = vec4(texture(surface, uv).rgb, 1.0); }\n";
 
+/* The frame read straight from a buffer the CPU writes: no texture upload,
+ * which ps5-opengl does on the CPU (25-35 ns a pixel measured here, 20 ms
+ * for a menu).  The frame is the size of the output: pixel for pixel. */
+static const char *buffer_vertex_source =
+    "#version 430 core\n"
+    "void main() {\n"
+    "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+static const char *buffer_fragment_source =
+    "#version 430 core\n"
+    "layout(std430, binding = 0) readonly buffer Frame { uint pixels[]; };\n"
+    "uniform ivec2 frame_size;\n"
+    "out vec4 colour;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    p.y = frame_size.y - 1 - p.y;\n"
+    "    p = clamp(p, ivec2(0), frame_size - 1);\n"
+    "    colour = vec4(unpackUnorm4x8(pixels[p.y * frame_size.x + p.x]).rgb, 1.0);\n"
+    "}\n";
+
 static GLuint compile_shader(GLenum type, const char *source)
 {
     GLuint shader = gl_CreateShader(type);
@@ -482,8 +609,59 @@ static GLuint compile_shader(GLenum type, const char *source)
 
         gl_GetShaderInfoLog(shader, sizeof log, NULL, log);
         printf("nethack: shader compile failed: %s\n", log);
+        return 0;
     }
     return shader;
+}
+
+/* Present from a persistently mapped buffer the shader reads (OpenGL 4.4
+ * buffer storage, 4.3 storage buffers): 0 on success.  On any failure the
+ * texture presenter set up before stays in use. */
+static int setup_frame_buffer(void)
+{
+    GLuint buffer, vs, fs, buffer_program;
+    GLint linked = 0;
+    GLsizeiptr size = (GLsizeiptr) screen->pitch * screen->h;
+    const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT
+                             | GL_MAP_COHERENT_BIT;
+
+    if (screen->pitch != screen->w * 4)
+        return -1;
+    if (!GL_LOAD(gl_GenBuffers, "glGenBuffers")
+        || !GL_LOAD(gl_BindBuffer, "glBindBuffer")
+        || !GL_LOAD(gl_BindBufferBase, "glBindBufferBase")
+        || !GL_LOAD(gl_BufferStorage, "glBufferStorage")
+        || !GL_LOAD(gl_MapBufferRange, "glMapBufferRange")
+        || !GL_LOAD(gl_MemoryBarrier, "glMemoryBarrier")
+        || !GL_LOAD(gl_Uniform2i, "glUniform2i")
+        || !GL_LOAD(gl_DeleteProgram, "glDeleteProgram"))
+        return -1;
+    if (!(vs = compile_shader(GL_VERTEX_SHADER, buffer_vertex_source))
+        || !(fs = compile_shader(GL_FRAGMENT_SHADER, buffer_fragment_source)))
+        return -1;
+    buffer_program = gl_CreateProgram();
+    gl_AttachShader(buffer_program, vs);
+    gl_AttachShader(buffer_program, fs);
+    gl_LinkProgram(buffer_program);
+    gl_GetProgramiv(buffer_program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        gl_DeleteProgram(buffer_program);
+        return -1;
+    }
+    gl_GenBuffers(1, &buffer);
+    gl_BindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+    gl_BufferStorage(GL_SHADER_STORAGE_BUFFER, size, screen->pixels, flags);
+    frame_pixels = gl_MapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, size, flags);
+    if (!frame_pixels) {
+        gl_DeleteProgram(buffer_program);
+        return -1;
+    }
+    gl_BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+    gl_UseProgram(buffer_program);
+    gl_Uniform2i(gl_GetUniformLocation(buffer_program, "frame_size"),
+                 screen->w, screen->h);
+    program = buffer_program;
+    return 0;
 }
 
 static int setup_presenter(void)
@@ -494,8 +672,9 @@ static int setup_presenter(void)
 
     if (SDL_GetDesktopDisplayMode(0, &mode) < 0)
         return -1;
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    /* 4.6 for the mapped-buffer presenter; 3.3 is enough for the texture. */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
                         SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
@@ -504,8 +683,15 @@ static int setup_presenter(void)
     window = __real_SDL_CreateWindow("NetHack", SDL_WINDOWPOS_UNDEFINED,
                                      SDL_WINDOWPOS_UNDEFINED, mode.w, mode.h,
                                      SDL_WINDOW_OPENGL);
-    if (!window || !(context = SDL_GL_CreateContext(window))
-        || SDL_GL_MakeCurrent(window, context) < 0)
+    if (!window)
+        return -1;
+    if (!(context = SDL_GL_CreateContext(window))) {
+        printf("nethack: no OpenGL 4.6 context (%s); trying 3.3\n", SDL_GetError());
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        context = SDL_GL_CreateContext(window);
+    }
+    if (!context || SDL_GL_MakeCurrent(window, context) < 0)
         return -1;
     SDL_GL_SetSwapInterval(1);
 
@@ -570,15 +756,52 @@ static int setup_presenter(void)
     gl_GenVertexArrays(1, &vertex_array);
     gl_BindVertexArray(vertex_array);
     gl_Viewport(0, 0, mode.w, mode.h);
+    if (setup_frame_buffer() == 0)
+        printf("nethack: presenting from a mapped buffer (%dx%d)\n",
+               screen->w, screen->h);
+    else
+        printf("nethack: presenting from a texture\n");
+    /* ps5-opengl reports the video output on its 30th present (a status
+     * query and a log line on /data: about 170 ms).  NetHack presents
+     * rarely, so that would land a few moves into the game: present 30
+     * black frames now, without waiting for the display, and have it over
+     * with on the black start-up screen. */
+    {
+        int i;
+
+        SDL_GL_SetSwapInterval(0);
+        for (i = 0; i < 30; i++) {
+            gl_DrawArrays(GL_TRIANGLES, 0, 3);
+            SDL_GL_SwapWindow(window);
+        }
+        SDL_GL_SetSwapInterval(1);
+    }
     return 0;
 }
 
 static void upload_rect(const SDL_Rect *r)
 {
+    Uint64 t0 = SDL_GetPerformanceCounter();
+
+    if (frame_pixels) {
+        size_t row = (size_t) screen->pitch, offset;
+        int y;
+
+        for (y = r->y; y < r->y + r->h; y++) {
+            offset = (size_t) y * row + (size_t) r->x * 4;
+            memcpy(frame_pixels + offset, (Uint8 *) screen->pixels + offset,
+                   (size_t) r->w * 4);
+        }
+        perf_upload += SDL_GetPerformanceCounter() - t0;
+        perf_upload_px += (long) r->w * r->h;
+        return;
+    }
     gl_PixelStorei(GL_UNPACK_SKIP_PIXELS, r->x);
     gl_PixelStorei(GL_UNPACK_SKIP_ROWS, r->y);
     gl_TexSubImage2D(GL_TEXTURE_2D, 0, r->x, r->y, r->w, r->h, GL_RGBA,
                      GL_UNSIGNED_BYTE, screen->pixels);
+    perf_upload += SDL_GetPerformanceCounter() - t0;
+    perf_upload_px += (long) r->w * r->h;
 }
 
 /* ---- The button hint bar, below PDCurses's lines ----------------------- */
@@ -732,8 +955,70 @@ static void draw_hints(int context)
     }
 }
 
+#ifdef PS5_SCREENSHOT
+/* Debug builds: the last frame shown, readable over FTP; written whole and
+ * renamed, so a reader never sees half a file.  A save takes about half a
+ * second, so only while the game waits for a key, at most every second:
+ * never in the middle of a turn, which it would slow (and PDCurses's
+ * timeouts, which count its 50 ms naps). */
+static int screenshot_pending;
+
+static void save_screenshot(void)
+{
+    static Uint32 saved;
+
+    if (!screenshot_pending
+        || (saved && !SDL_TICKS_PASSED(SDL_GetTicks(), saved + 1000)))
+        return;
+    if (SDL_SaveBMP(screen, "/data/nethack-screen.tmp") == 0)
+        rename("/data/nethack-screen.tmp", "/data/nethack-screen.bmp");
+    saved = SDL_GetTicks();
+    screenshot_pending = 0;
+    last_pad_read = 0; /* the save's own half second is not a gap */
+}
+#endif
+
+#ifdef PS5_SCREENSHOT
+/* Debug builds: once, after a hundred frames, read back what the GPU drew
+ * and compare it with the frame, pixel for pixel (the presenting shader
+ * must show it upright, unscaled and in its colours). */
+static void verify_frame(void)
+{
+    static int frames;
+    PFNGLREADPIXELSPROC read_pixels;
+    Uint8 *drawn;
+    long wrong = 0;
+    int x, y;
+
+    if (++frames != 100)
+        return;
+    read_pixels = (PFNGLREADPIXELSPROC) SDL_GL_GetProcAddress("glReadPixels");
+    drawn = malloc((size_t) screen->w * screen->h * 4);
+    if (!read_pixels || !drawn) {
+        free(drawn);
+        return;
+    }
+    gl_PixelStorei(GL_PACK_ALIGNMENT, 4);
+    read_pixels(0, 0, screen->w, screen->h, GL_RGBA, GL_UNSIGNED_BYTE, drawn);
+    for (y = 0; y < screen->h; y++) {
+        /* OpenGL's rows run from the bottom */
+        const Uint8 *a = drawn + (size_t) (screen->h - 1 - y) * screen->w * 4;
+        const Uint8 *b = (const Uint8 *) screen->pixels + (size_t) y * screen->pitch;
+
+        for (x = 0; x < screen->w; x++)
+            wrong += a[x * 4] != b[x * 4] || a[x * 4 + 1] != b[x * 4 + 1]
+                     || a[x * 4 + 2] != b[x * 4 + 2];
+    }
+    printf("verify: %ld of %d pixels differ from the frame (%s presenter)\n",
+           wrong, screen->w * screen->h, frame_pixels ? "buffer" : "texture");
+    free(drawn);
+}
+#endif
+
 static void present(void)
 {
+    frame_pending = 0;
+    last_present = SDL_GetTicks();
     int context = ps5_curses_context();
 
     if (hint_font && context != hint_context) {
@@ -745,29 +1030,38 @@ static void present(void)
         bar.h = screen->h - hint_top;
         upload_rect(&bar);
     }
-    gl_DrawArrays(GL_TRIANGLES, 0, 3);
-    SDL_GL_SwapWindow(window);
-#ifdef PS5_SCREENSHOT
-    /* Debug builds: the last frame shown, readable over FTP; written whole
-     * and renamed, so a reader never sees half a file.  At most every three
-     * seconds, as a save takes seconds: every frame would slow the game to
-     * a crawl (and PDCurses's timeouts, which count its 50 ms naps). */
     {
-        static Uint32 saved;
+        Uint64 t0 = SDL_GetPerformanceCounter(), t1;
 
-        if (!saved || SDL_TICKS_PASSED(SDL_GetTicks(), saved + 3000)) {
-            if (SDL_SaveBMP(screen, "/data/nethack-screen.tmp") == 0)
-                rename("/data/nethack-screen.tmp", "/data/nethack-screen.bmp");
-            saved = SDL_GetTicks();
-        }
+        if (frame_pixels)
+            gl_MemoryBarrier(GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+        gl_DrawArrays(GL_TRIANGLES, 0, 3);
+#ifdef PS5_SCREENSHOT
+        verify_frame();
+#endif
+        SDL_GL_SwapWindow(window);
+        t1 = SDL_GetPerformanceCounter();
+        perf_presents++;
+        perf_swap += t1 - t0;
     }
+#ifdef PS5_SCREENSHOT
+    screenshot_pending = 1; /* saved once the game waits (not mid-turn) */
 #endif
 }
 
-/* Show the hints for what is asking now, if the last frame showed others. */
+/* The game waits: show what it drew, and the hints for what is asking now. */
 static void refresh_hints(void)
 {
-    if (hint_font && ps5_curses_context() != hint_context)
+    if (frame_pending || (hint_font && ps5_curses_context() != hint_context))
+        present();
+}
+
+/* A frame is ready: shown when the game waits, or now if a long action
+ * has kept it from waiting for 50 ms. */
+static void show_soon(void)
+{
+    frame_pending = 1;
+    if (SDL_TICKS_PASSED(SDL_GetTicks(), last_present + 50))
         present();
 }
 
@@ -964,6 +1258,7 @@ void __wrap_PDC_pump_and_peep(void)
 {
     SDL_Event e;
 
+    note_pad_read();
     SDL_PumpEvents();
     if (SDL_PeepEvents(&e, 1, SDL_PEEKEVENT, SDL_WINDOWEVENT,
                        SDL_WINDOWEVENT) == 1
@@ -989,7 +1284,7 @@ int __wrap_SDL_UpdateWindowSurface(SDL_Window *w)
     all.w = screen->w;
     all.h = screen->h;
     upload_rect(&all);
-    present();
+    show_soon();
     return 0;
 }
 
@@ -1013,7 +1308,7 @@ int __wrap_SDL_UpdateWindowSurfaceRects(SDL_Window *w, const SDL_Rect *rects,
         if (r.w > 0 && r.h > 0)
             upload_rect(&r);
     }
-    present();
+    show_soon();
     return 0;
 }
 

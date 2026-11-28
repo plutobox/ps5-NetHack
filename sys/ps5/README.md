@@ -100,7 +100,17 @@ every earlier version tag. The catalog's update job then picks the release up.
 - **One OpenGL window, no window surface, no keyboard.** PDCurses draws into
   an off-screen surface that `ps5main.c` presents with OpenGL. It wraps
   `SDL_CreateWindow`, `SDL_GetWindowSurface` and
-  `SDL_UpdateWindowSurface[Rects]`.
+  `SDL_UpdateWindowSurface[Rects]`. Changed rows are copied into a
+  persistently mapped buffer that the presenting shader reads directly
+  (OpenGL 4.6; a texture upload is the fallback): ps5-opengl uploads
+  textures on the CPU at 25-35 ns a pixel, 20 ms for a menu. A frame is
+  shown once per turn, when the game next waits, not once per batch of
+  rectangles PDCurses hands over; and 30 frames are presented at start-up,
+  as ps5-opengl stalls about 170 ms on its 30th.
+- **Reading the pad.** The SDL driver reads the pad's current state when
+  events are pumped, so a press and release between two reads is lost.
+  PDCurses waits for a key in 50 ms naps; `PDC_napms` is wrapped to read
+  the pad every 4 ms meanwhile and wake on a key.
 - **No fork.** Saves are compressed with zlib (`ZLIB_COMP`) rather than by
   running `compress`. Recovery happens in the game (`SELF_RECOVER`).
 - **Locks.** There's no `link()`, and no way to tell whether a lock's
@@ -122,10 +132,15 @@ every earlier version tag. The catalog's update job then picks the release up.
   functions directly, never through a pointer. This is
   [PS5_DevilutionX](https://github.com/griches/PS5_DevilutionX)'s method for
   the mouse library. The keyboard drawn in the game stays as the fallback.
-- **Debugging.** Building `ps5main.c` with `-DPS5_SCREENSHOT` writes each
-  frame to `/data/nethack-screen.bmp` and types the contents of
-  `/data/nethack-input.txt`, so the game can be driven and watched over FTP
-  (frames then take seconds each). The log is `/data/nethack-ps5.log`.
+- **Debugging.** `make -f Makefile.native EXTRA=-DPS5_SCREENSHOT` builds a
+  title that plays as `perftest` (never the player's game), types the
+  contents of `/data/nethack-input.txt`, saves the screen to
+  `/data/nethack-screen.bmp` whenever the game waits (at most once a
+  second), and logs `perf:` lines: per key, the time until the game waits
+  again, its frames, upload and swap; and gaps in reading the pad. It also
+  checks once that the GPU shows the frame pixel for pixel (`verify:`). The
+  log is `/data/nethack-ps5.log`; release builds write no timing (one line
+  there costs about 70 ms).
 
 ## The ELF payload
 

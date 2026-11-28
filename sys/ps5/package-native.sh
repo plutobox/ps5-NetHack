@@ -146,6 +146,9 @@ wraps+=" --wrap=exit --wrap=SDL_PollEvent"
 # of the queue, which reorders presses waiting behind a slow frame;
 # ps5main.c's version only peeks.
 wraps+=" --wrap=PDC_pump_and_peep"
+# PDCurses naps 50 ms at a time waiting for a key; ps5main.c's version reads
+# the pad every 4 ms meanwhile, so a short press is never missed.
+wraps+=" --wrap=PDC_napms"
 # native_shims.c resolves relative open() paths against /app0, like
 # ps5-opengl's runtime does for fopen().
 wraps+=" --wrap=open"

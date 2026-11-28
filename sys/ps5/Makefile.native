@@ -121,7 +121,7 @@ $(OUT)/pdc/%.o: $(PDC)/sdl2/%.c
 
 $(OUT)/ps5main.o: $(PS5DIR)/ps5main.c
 	@mkdir -p $(@D)
-	$(CC) $(BASEFLAGS) -Wall -DSDL_MAIN_HANDLED -DPS5_CONTROLLER \
+	$(CC) $(BASEFLAGS) -Wall -DSDL_MAIN_HANDLED -DPS5_CONTROLLER $(EXTRA) \
 	    -I$(PDC)/common $(SDLINC) \
 	    -isystem $(PS5_OPENGL_PREFIX)/include -c -o $@ $<
 
