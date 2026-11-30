@@ -205,16 +205,30 @@ call, made in review.*
 
 ### Radials
 
-- **Layer radial:** L1 or R1 held 250 ms without another press shows its
-  radial: 8 slices (four face buttons, four d-pad directions) placed where the
-  button sits (△ top, ✕ bottom, □ left, ○ right; d-pad ring outside), each
-  with a button badge, the action name and its chord. Pressing a slot's button
-  fires it, with or without the radial showing. Releasing the layer with no
-  press closes it and does nothing.
+**Slices and choosing (decided by the owner).** Every radial has 8 slices
+at the 8 left-stick directions, and the stick chooses. No slice is ever
+"cancel"; cancelling is never drawn as a slice. Slice positions follow the
+buttons: △ north, ○ east, ✕ south, □ west, and the d-pad entries on the
+diagonals, rotated clockwise: ↑ north-west, → north-east, ↓ south-east,
+← south-west. So a layer slice sits where its shortcut button sits on the pad.
+
+- **Held radials** (L1, R1; and the context radial while ✕ is still held):
+  hold the button, push the stick toward a slice, release the button → that
+  slice fires. Released with the stick centred → cancelled, nothing happens.
+  While a layer is held the left stick aims and does not walk.
+- **Clicked radials** (questions, command pages, and a context radial whose
+  ✕ was released before it appeared): aim with the stick, ✕ chooses, ○
+  closes. ○ appears in the hint bar, not as a slice.
+
+- **Layer radial:** L1 or R1 held 250 ms shows its radial; each slice has a
+  button badge, the action name and its chord. Pressing a slice's button
+  (L1+□) fires it at once, with or without the radial showing; that is the
+  shortcut the radial teaches. Releasing the layer with no press and no aim
+  does nothing.
 - **Command pages:** Options opens a radial of pages, one per group (Items,
-  Fight & Magic, Interaction, Movement, Information, System), 8 slots each,
-  L1/R1 changing page, ○ closing. A slot with a chord shows it; one without
-  says "pages only".
+  Fight & Magic, Interaction, Movement, Information, System), 8 slices each,
+  L1/R1 changing page. A slice with a chord shows it; one without says
+  "pages only".
 - **Context radial:** a `#herecmdmenu`/`#therecmdmenu` menu of up to 8
   entries shows as a radial; more than 8 falls back to the list menu. Only
   these two commands' menus become radials, never other small menus: the
@@ -222,7 +236,8 @@ call, made in review.*
   `there_cmd_menu`), since curses cannot otherwise tell where a menu came
   from and matching prompt text is fragile. *Made in review.*
 - **Question radial:** `yn_function` prompts with up to 8 answers show as a
-  radial; y on ✕, n on ○, q/Escape on △, others in order.
+  radial (clicked); y south (✕'s place), n east, q north, others in the
+  remaining slices in order; Escape and `#` never get a slice.
 - **Direction radial:** shown for "In what direction?". D-pad and left stick
   answer at once, ✕ is self (`.`), L1/R1 up/down (`<`/`>`), ○ cancels.
 
@@ -301,6 +316,8 @@ Unrelated fixes in those patches (the idle-checkpoint guard,
 - `#herecmdmenu` as the context button, trimmed to the square's own actions
   when sent by the pad.
 - No Create, no cursor (as defined above).
+- Radial slices at the 8 stick directions; held radials fire on release
+  toward a slice and cancel on release centred; no cancel slice anywhere.
 
 ## Left to the builder
 

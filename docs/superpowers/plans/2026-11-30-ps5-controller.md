@@ -25,11 +25,11 @@
 
 ## Review Focus
 
-1. **A layer tapped and released alone** (L1 down/up, no other press, before or after 250 ms) must fire nothing on the map; in menus the same tap must still page. → Task 3, `test_chord_layer_tap_fires_nothing`; Task 6, `test_dispatch_menu_l1_pages`.
+1. **A layer tapped and released alone, or released with the stick centred** (L1 down/up, no other press, before or after 250 ms) must fire nothing on the map; one released after a shortcut press (L1+□ then let go with the stick pushed) must not fire a second action; in menus the same tap must still page. → Task 3, `test_chord_layer_tap_fires_nothing`, `test_chord_release_after_shortcut`; Task 6, `test_dispatch_menu_l1_pages`.
 2. **A held button carried across a screen change** (✕ held while `>>` closes, stick held as a menu opens) must not repeat or fire in the new screen until released. → Task 3, `test_chord_latch_swallows_until_release`.
 3. **Controller switched off mid-hold** (L1 or the stick held) must leave nothing held: no endless walking, no stuck layer. → Task 3, `test_chord_reset_clears_layer`; Task 7, console check step.
 4. **A broken or missing bindings file** must leave the built-in table in force whole, never half of a broken file. → Task 1, `test_bindings_parse_error_leaves_table_empty`; Task 2, `test_bindings_fallback_is_valid`.
-5. **A menu or question at the radial limit** (a context menu of exactly 7 vs 8 entries; a question with Escape or `#` among its choices) must radial at 7, list at 8, and never put `#` or Escape on a slot. → Task 5, `test_slots_menu_limit`, `test_slots_question_skips_hash`.
+5. **A menu or question at the radial limit** (a context menu of exactly 8 vs 9 entries; a question with Escape or `#` among its choices) must radial at 8, list at 9, and never put `#` or Escape on a slice. → Task 5, `test_slots_menu_limit`, `test_slots_question_skips_hash`.
 
 ---
 
@@ -149,18 +149,22 @@ Contents, all from the spec ("Default bindings", "Other contexts"; pages groups 
   - `void ps5_pad_chord_reset(struct ps5_pad_chord *c);`
   - `void ps5_pad_chord_set_layers(struct ps5_pad_chord *c, int enabled);` — layers only on the map; elsewhere L1/R1 are plain buttons.
   - `struct ps5_pad_fire ps5_pad_chord_press(struct ps5_pad_chord *c, enum ps5_pad_button b, uint32_t now_ms, int repeats);` (`repeats`: caller says whether this binding repeats when held — moves, menu up/down, count.)
-  - `void ps5_pad_chord_release(struct ps5_pad_chord *c, enum ps5_pad_button b);`
+  - `struct ps5_pad_fire ps5_pad_chord_release(struct ps5_pad_chord *c, enum ps5_pad_button b, int aim_dir);` — `aim_dir` is the left stick's direction (0–7 = N, NE, E, SE, S, SW, W, NW; −1 centred). Releasing the held layer with `aim_dir ≥ 0` and `!layer_used` fires `{layer, ps5_pad_dir_button(aim_dir)}`; otherwise nothing.
+  - `enum ps5_pad_button ps5_pad_dir_button(int dir);` — the slice↔button map from the spec: N→TRIANGLE, NE→RIGHT, E→CIRCLE, SE→DOWN, S→CROSS, SW→LEFT, W→SQUARE, NW→UP. `int ps5_pad_button_dir(enum ps5_pad_button)` is its inverse (−1 for non-slot buttons).
   - `struct ps5_pad_fire ps5_pad_chord_poll(struct ps5_pad_chord *c, uint32_t now_ms);` — a due repeat, if any.
   - `enum ps5_pad_layer ps5_pad_chord_radial(const struct ps5_pad_chord *c, uint32_t now_ms);` — layer whose radial should show: held ≥ `PS5_PAD_RADIAL_DELAY_MS`, else NONE.
   - `void ps5_pad_chord_latch(struct ps5_pad_chord *c);` — every held button becomes latched (no repeat; its next release swallowed; not fired again until pressed anew).
   - `int ps5_pad_chord_is_held(const struct ps5_pad_chord *c, enum ps5_pad_button b);` (for `pad:run` on L2).
 
-Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, pressing L1 or R1 fires nothing and sets `layer`; a slot button pressed while a layer is held fires `{layer, button}` and marks `layer_used`; releasing the layer clears it and fires nothing. Pressing the other shoulder while one is held is ignored. Without layers, L1/R1 fire like any button.
+Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, pressing L1 or R1 fires nothing and sets `layer`; a slot button pressed while a layer is held fires `{layer, button}` and marks `layer_used`; releasing the layer clears it and fires only as `ps5_pad_chord_release` says (aimed, unused). Pressing the other shoulder while one is held is ignored. Without layers, L1/R1 fire like any button.
 
 - [ ] **Step 1: Failing tests:**
   - `test_chord_plain_press_fires`: press SQUARE at t=0 → `{1, NONE, SQUARE, 0}`.
   - `test_chord_layer_then_button`: press L1 (no fire), press SQUARE → `{1, L1, SQUARE}`.
-  - `test_chord_layer_tap_fires_nothing`: press/release L1 at t=0/100, and at t=0/600 → nothing fired, `layer == NONE`.
+  - `test_chord_layer_tap_fires_nothing`: press/release L1 (aim −1) at t=0/100, and at t=0/600 → nothing fired, `layer == NONE`.
+  - `test_chord_release_aimed`: press L1, release L1 with aim 6 (W) → `{1, L1, SQUARE}`; with aim 0 (N) → `{1, L1, TRIANGLE}`.
+  - `test_chord_release_after_shortcut`: press L1, press/release SQUARE (fires once), release L1 with aim 2 → nothing.
+  - `test_chord_dir_button_roundtrip`: for dir 0–7, `ps5_pad_button_dir(ps5_pad_dir_button(dir)) == dir`; `ps5_pad_button_dir(L2) == -1`.
   - `test_chord_radial_delay`: L1 held from t=0 → `radial(249) == NONE`, `radial(250) == L1`; after SQUARE pressed at 100, `radial(300)` still L1 (radial stays while layer held).
   - `test_chord_layers_disabled`: `set_layers(0)`, press L1 → fires `{NONE, L1}`.
   - `test_chord_repeat`: press UP with repeats=1 at 0 → fired; `poll(349)` none; `poll(350)` repeat; `poll(459)` none; `poll(460)` repeat; release → `poll(1000)` none.
@@ -197,7 +201,8 @@ Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, press
   - `void ps5_pad_slots_layer(const struct ps5_pad_bindings *b, enum ps5_pad_layer l, struct ps5_pad_radial *out);` — title "Items"/"Fight & Magic" from the rows' group; chord `"L1+□"`-style.
   - `int ps5_pad_slots_page(const struct ps5_pad_bindings *b, int page, struct ps5_pad_radial *out);` → 0, or −1 if no such page. Chord = the `map` row with the same `cmd:` arg (`"R1+○"`, or `"□"` for an unlayered one), else `"pages only"`.
   - `int ps5_pad_slots_question(const char *choices, struct ps5_pad_radial *out);` → 0, or −1 if more than 8 usable choices. Placement: `y`→CROSS, `n`→CIRCLE, `q`→TRIANGLE, others in order to SQUARE, UP, RIGHT, DOWN, LEFT. Skipped: `\033`, and `#` with its count meaning. Label = the choice letter's word for y/n/q/a ("Yes", "No", "Quit", "All"), else the letter.
-  - `int ps5_pad_slots_menu(const char *const *labels, const char *selectors, int n, struct ps5_pad_radial *out);` → 0 for 1 ≤ n ≤ 7, −1 otherwise. Item i goes to slot order CROSS, UP, RIGHT, DOWN, LEFT, SQUARE, TRIANGLE; `key` = its selector. CIRCLE stays cancel, so a context radial holds **7** entries, not the spec's 8 (plan's call; flagged to the owner).
+  - `int ps5_pad_slots_menu(const char *const *labels, const char *selectors, int n, struct ps5_pad_radial *out);` → 0 for 1 ≤ n ≤ 8, −1 otherwise. Item i goes to slot order CROSS, SQUARE, TRIANGLE, CIRCLE, UP, RIGHT, DOWN, LEFT (south, west, north, east, then the diagonals); `key` = its selector. No slot is cancel (spec: cancelling is never a slice).
+  - Slot i is drawn at direction `ps5_pad_button_dir(i)` (Task 3).
   - Chord strings use button words, since the CP437 hint font has no PlayStation shapes (badges are drawn as shapes in Task 9): `const char *ps5_pad_button_word(enum ps5_pad_button)` → `"Cross" "Circle" "Square" "Triangle" "Up" "Down" "Left" "Right" "L1" "R1" "L2" "R2" "L3" "R3" "Touchpad" "Options"`; a chord reads `"L1+Square"`.
 
 - [ ] **Step 1: Failing tests:**
@@ -206,7 +211,7 @@ Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, press
   - `test_slots_question_ynq`: `"ynq"` → CROSS 'y' "Yes", CIRCLE 'n' "No", TRIANGLE 'q' "Quit".
   - `test_slots_question_skips_hash`: `"yn#q\033"` → 3 slots used, none with key `#` or `\033`.
   - `test_slots_question_too_many`: `"abcdefghi"` → −1.
-  - `test_slots_menu_limit`: n = 7 → 0 with CIRCLE unused; n = 8 → −1.
+  - `test_slots_menu_limit`: n = 8 → 0 with all 8 slots used; n = 9 → −1.
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5:** Commit `PS5 pad: radial slots and chord labels`.
 
@@ -249,7 +254,8 @@ Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, press
 - Consumes: Tasks 1–6.
 - Produces (`pad.h`, used by `ps5main.c` and curses hooks in Task 8):
   - `void ps5_pad_init(void);` — load `/app0/padbindings.txt`; on any error log `pad: <err>, using built-in bindings` and parse `ps5_pad_default_bindings`.
-  - `int ps5_pad_handle_event(const SDL_Event *e);` → 1 if consumed (all joystick events). Maps SDL button index → `ps5_pad_button` with Create (5) and the hat dropped; left stick → 8-way move presses; right stick → `aim_dir` only.
+  - `int ps5_pad_handle_event(const SDL_Event *e);` → 1 if consumed (all joystick events). Maps SDL button index → `ps5_pad_button` with Create (5) and the hat dropped. Left stick: 8-way move presses, except while a layer is held or a radial is open, when it only sets the radial aim (`stick_dir`) and walks nothing. Right stick → `aim_dir` for `pad:here` only.
+  - Radial modes, in `pad.c`: a **held** radial (layer; or the context radial when it opens with ✕ still held, `ps5_pad_chord_is_held(CROSS)`) fires the aimed slice on release of its button and does nothing on release centred (context radial: sends `\e`); a **clicked** radial (question, pages, context radial opened after ✕ was released) sends the aimed slice on ✕ (nothing if centred) and `\e` / closes on ○. Pages: L1/R1 change page, an aimed ✕ dispatches the slice's binding as if pressed on the map.
   - `void ps5_pad_poll(uint32_t now_ms);` — repeats and radial timing; called from the `SDL_PollEvent` wrapper and each 4 ms nap step.
   - `void ps5_pad_reset(void);` — on `SDL_JOYDEVICEREMOVED`.
   - `int ps5_pad_overlay_dirty(void);` — radial/hint state changed since last draw (Task 9).
@@ -282,7 +288,7 @@ Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, press
 - [ ] **Step 1:** `make -C sys/ps5/pad test` → PASS (unchanged).
 - [ ] **Step 2:** Implement the edits. `git diff origin/NetHack-5.0 -- win/curses src/cmd.c | grep '^+' | grep -v PS5_CONTROLLER` reviewed: every added line sits inside a `PS5_CONTROLLER` block.
 - [ ] **Step 3:** Build as Task 7 Step 3 → zip produced.
-- [ ] **Step 4: Console check:** ✕ on a staircase takes it in one press; ✕ on a square with an item and a fountain shows a context radial of those two only; ✕ on bare floor does nothing; "Really attack?" shows a question radial and ✕ answers yes; a 30-item inventory menu still pages with L1/R1; `>>` ✕ continues, ○ skips, d-pad does nothing.
+- [ ] **Step 4: Console check:** ✕ on a staircase takes it in one press; ✕ on a square with an item and a fountain shows a context radial of those two only; ✕ on bare floor does nothing; "Really attack?" shows a question radial, stick down + ✕ answers yes and ○ closes it unanswered; holding ✕ on a two-choice square, aiming at a slice and releasing runs it, releasing centred runs nothing; a 30-item inventory menu still pages with L1/R1; `>>` ✕ continues, ○ skips, d-pad does nothing.
 - [ ] **Step 5:** Commit `PS5 pad: curses hooks, trimmed context menu`.
 
 ### Task 9: Radials and hint bar drawn in an overlay
@@ -292,12 +298,12 @@ Rules (Amphitere `ChordTracker` + Polypiled latches): with layers enabled, press
 **Interfaces:**
 - Consumes: Task 5 radial structs, Task 7 state.
 - Produces:
-  - `void ps5_pad_draw_overlay(SDL_Surface *overlay, const SDL_Surface *font);` — clears to transparent; draws the hint bar (rows of the current context and layer, in file order, labels from the bindings) in the bottom rows as today; draws the active radial (layer radial when `ps5_pad_chord_radial` ≠ NONE, pages, context, question, or direction) centred: slot i at its button's place (△ top, ✕ bottom, □ left, ○ right; d-pad ring outside), each with a drawn button badge, the label and the chord line.
+  - `void ps5_pad_draw_overlay(SDL_Surface *overlay, const SDL_Surface *font);` — clears to transparent; draws the hint bar (rows of the current context and layer, in file order, labels from the bindings) in the bottom rows as today; draws the active radial (layer radial when `ps5_pad_chord_radial` ≠ NONE, pages, context, question, or direction) centred: 8 slices, slot i at direction `ps5_pad_button_dir(i)` (△ N, ○ E, ✕ S, □ W, d-pad entries on the diagonals), each with a drawn button badge, the label and the chord line; the slice under the current stick aim highlighted; no cancel slice. The hint bar under a clicked radial shows "○ Close"; under a held one, "Release to choose · centre to cancel".
   - Overlay is only redrawn and presented while the game waits (from the existing `refresh_hints` path), never mid-turn.
 - [ ] **Step 1:** `make -C sys/ps5/pad test` → PASS.
 - [ ] **Step 2:** Implement.
 - [ ] **Step 3:** Build → zip.
-- [ ] **Step 4: Console check** (`PS5_SCREENSHOT`): holding L1 300 ms, the screenshot shows the Items radial with "Eat" and "L1+Square"; L1+□ pressed within 100 ms opens the eat list with no radial frame in between; `perf: key done` for a d-pad step is within 10% of the `fe2c005f7` figure recorded in the run's log; `verify:` reports 0 differing pixels with no radial shown.
+- [ ] **Step 4: Console check** (`PS5_SCREENSHOT`): holding L1 300 ms, the screenshot shows the Items radial with "Eat" and "L1+Square"; L1+□ pressed within 100 ms opens the eat list with no radial frame in between; L1 held, stick pushed left, L1 released opens the eat list; L1 held and released with the stick centred does nothing and the hero does not move; `perf: key done` for a d-pad step is within 10% of the `fe2c005f7` figure recorded in the run's log; `verify:` reports 0 differing pixels with no radial shown.
 - [ ] **Step 5:** Commit `PS5 pad: radials and hint bar in an overlay`.
 
 ### Task 10: Scripted holds, payload Create removal, README
