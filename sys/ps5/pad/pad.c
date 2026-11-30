@@ -58,6 +58,7 @@ static struct ps5_pad {
     int op_head, op_count;
     int dirty;
     enum ps5_pad_layer shown_layer;
+    uint32_t press_time[PS5_PAD_BUTTON_COUNT];
 } pad;
 
 /* ---- sending keys to PDCurses ------------------------------------------ */
@@ -256,15 +257,25 @@ void ps5_pad_hook_pop(enum ps5_pad_context c)
     context_check();
 }
 
+void ps5_pad_hook_resume(void)
+{
+    SDL_PumpEvents(); /* the event filter hands the pad's events over */
+}
+
 enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
                                            const char *choices, char def)
 {
     (void) prompt;
-    if (!choices) { /* "In what direction?" is getdir's: the input state */
-        if (ps5_pad_nh_input() == PS5_PAD_IN_GETDIR)
-            return PS5_PAD_CTX_COUNT;
-        ps5_pad_hook_push(PS5_PAD_CTX_PROMPT);
-        return PS5_PAD_CTX_PROMPT;
+    if (!choices) {
+        /* "In what direction?": getdir sets its input state, but answering
+           through yn_function leaves it set afterwards, so the context is
+           pushed here and ends with the prompt */
+        enum ps5_pad_context c = ps5_pad_nh_input() == PS5_PAD_IN_GETDIR
+                                     ? PS5_PAD_CTX_DIRECTION
+                                     : PS5_PAD_CTX_PROMPT;
+
+        ps5_pad_hook_push(c);
+        return c;
     }
     if (ps5_pad_slots_question(choices, def, &pad.slices) == 0) {
         pad.radial = RADIAL_QUESTION;
@@ -334,12 +345,16 @@ static void run_action(const struct ps5_pad_action *a,
                a->arg, out.nkeys, out.here_trim ? ", trimmed" : "");
     if (out.nkeys)
         ps5_pad_here_trim = out.here_trim;
+    if (ctx == PS5_PAD_CTX_POSITION && out.nkeys
+        && strchr(".,;:\033", out.keys[out.nkeys - 1]))
+        pad.waited = PS5_PAD_CTX_MAP; /* the pick ends getpos */
     if (out.open_pages)
         pages_open();
     if (out.menu_op != PS5_PAD_MENU_NONE)
         ops_push(out.menu_op);
     for (i = 0; i < out.nkeys; i++)
         send_char(out.keys[i]);
+    context_check();
 }
 
 /* The move binding of this context (the d-pad's up carries it), run for a
@@ -408,14 +423,15 @@ static void stick_event(struct ps5_pad_stick_event ev, uint32_t now)
 {
     if (!ev.changed)
         return;
+    if (ev.octant < 0) { /* centred: nothing walks, nothing stays latched */
+        pad.stick_dir = -1;
+        pad.stick_latched = 0;
+        pad.dirty |= stick_aims();
+        return;
+    }
     if (stick_aims()) {
         pad.stick_dir = -1;
         pad.dirty = 1;
-        return;
-    }
-    if (ev.octant < 0) {
-        pad.stick_dir = -1;
-        pad.stick_latched = 0;
         return;
     }
     if (pad.stick_latched)
@@ -478,6 +494,12 @@ static void clicked_press(enum ps5_pad_button button)
         else if (button == PS5_PAD_CIRCLE)
             send_char('\033');
         break;
+    case RADIAL_DIRECTION: /* the d-pad and L1/R1 answer as bound */
+        if (button == PS5_PAD_CROSS)
+            send_char(aimed ? aimed->key : '.');
+        else if (button == PS5_PAD_CIRCLE)
+            send_char('\033');
+        break;
     default:
         break;
     }
@@ -488,8 +510,11 @@ static void press(enum ps5_pad_button button, uint32_t now)
     enum ps5_pad_layer layer = PS5_PAD_LAYER_NONE;
     const struct ps5_pad_binding *b;
 
+    pad.press_time[button] = now;
     context_check();
-    if (pad.radial != RADIAL_NONE && !pad.radial_held) {
+    if (pad.radial != RADIAL_NONE && !pad.radial_held
+        && (pad.radial != RADIAL_DIRECTION || button == PS5_PAD_CROSS
+            || button == PS5_PAD_CIRCLE)) {
         clicked_press(button);
         return;
     }
@@ -509,10 +534,19 @@ static void release(enum ps5_pad_button button, uint32_t now)
         && button == pad.radial_button) {
         const struct ps5_pad_slot *aimed = aimed_slice();
 
+        if (!aimed && (int32_t) (now - pad.press_time[button])
+                          < PS5_PAD_RADIAL_DELAY_MS) {
+            /* a tap (the radial opened before it ended): the radial stays,
+               chosen with the stick and Cross */
+            pad.radial_held = 0;
+            pad.dirty = 1;
+            (void) ps5_pad_chord_release(&pad.chord, button, -1, now);
+            return;
+        }
         if (aimed)
             send_slice(aimed);
         else
-            send_char('\033'); /* released centred: cancelled */
+            send_char('\033'); /* held and released centred: cancelled */
         radial_close();
         pad.stick_latched = pad.stick.octant >= 0;
         (void) ps5_pad_chord_release(&pad.chord, button, -1, now);
@@ -545,7 +579,11 @@ static int button_from_sdl(int index)
 
 int ps5_pad_handle_event(const SDL_Event *e)
 {
-    uint32_t now = SDL_GetTicks();
+    return ps5_pad_handle_event_at(e, SDL_GetTicks());
+}
+
+int ps5_pad_handle_event_at(const SDL_Event *e, uint32_t now)
+{
     int b;
 
     switch (e->type) {
@@ -605,12 +643,12 @@ void ps5_pad_poll(uint32_t now)
 {
     enum ps5_pad_input in = ps5_pad_nh_input();
 
+    /* getdir is pushed by its prompt (ps5_pad_hook_question); "other" and
+       a getdir left over from an answered prompt are ignored */
     if (in == PS5_PAD_IN_COMMAND)
         pad.waited = PS5_PAD_CTX_MAP;
     else if (in == PS5_PAD_IN_GETPOS)
         pad.waited = PS5_PAD_CTX_POSITION;
-    else if (in == PS5_PAD_IN_GETDIR)
-        pad.waited = PS5_PAD_CTX_DIRECTION;
     context_check();
     stick_event(ps5_pad_stick_poll(&pad.stick, now), now);
     if (pad.dpad_pending && (int32_t) (now - pad.dpad_at) >= 0) {

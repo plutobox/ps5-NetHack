@@ -34,6 +34,10 @@ enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
 int ps5_pad_hook_menu(const char *const *labels, const char *selectors,
                       int n);
 enum ps5_pad_menu_op ps5_pad_hook_menu_op_take(void);
+/* After a system dialog (the keyboard) that held the screen without SDL
+ * reading the pad: catch up on its events while the dialog's context is
+ * still pushed, so presses made during it belong to it. */
+void ps5_pad_hook_resume(void);
 
 /* Set by the pad when it sends #herecmdmenu from the context button: the
  * menu lists only the square's own actions (src/cmd.c reads and clears). */

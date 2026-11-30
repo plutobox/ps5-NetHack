@@ -152,6 +152,8 @@ curses_line_input_dialog(
 
         ps5_pad_hook_push(PS5_PAD_CTX_GETLINE);
         typed = ps5_text_input(prompt, answer, buffer);
+        /* presses made on the system keyboard belong to this prompt */
+        ps5_pad_hook_resume();
         ps5_pad_hook_pop(PS5_PAD_CTX_GETLINE);
         if (typed != 1) {
             if (typed < 0)

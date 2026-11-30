@@ -31,6 +31,8 @@
 void ps5_pad_init(void);
 /* 1 if the event was the pad's (every joystick event is). */
 int ps5_pad_handle_event(const SDL_Event *e);
+/* The same, at a given time (host tests, the debug script). */
+int ps5_pad_handle_event_at(const SDL_Event *e, uint32_t now_ms);
 /* Repeats, settles, long presses, radial timing and the context. */
 void ps5_pad_poll(uint32_t now_ms);
 /* The controller went away: nothing stays held. */
