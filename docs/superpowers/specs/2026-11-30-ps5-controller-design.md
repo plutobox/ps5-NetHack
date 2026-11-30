@@ -73,6 +73,23 @@ NetHack's own commands are the vocabulary: the Guidebook
 
 ## Constraints
 
+- **The references take precedence over the port (owner's rule).** The
+  existing PS5 controller code (`ps5main.c`'s button tables, repeat and stick
+  code, hint tables; every `PS5_CONTROLLER` block in `win/curses`) is hacky
+  and fragile: it is deleted, never reused or used as a model. Every
+  controller behaviour, value and structure comes from Polypiled, GnollHack or
+  Amphitere, and the plan cites the source for each. What stays is platform
+  plumbing that has nothing to do with controller design: the OpenGL
+  presenter, reading the pad during PDCurses's naps, the peek-only
+  `PDC_pump_and_peep`, and the system-keyboard loader.
+- Values taken from the references: repeat 400 ms then every 90 ms and long
+  press 500 ms (GnollHack); left stick enters a direction at magnitude 0.40,
+  leaves at 0.25, keeps its octant within π/24 of the boundary, and settles
+  50 ms on first push before committing (Amphitere `AxisNormalizer`,
+  `GamepadDispatcher`); right stick dead zone 0.30 (Amphitere); bindings fire
+  on press, and a held repeat re-fires the binding captured at the press
+  (Amphitere `ChordTracker`). The radial delay of 250 ms is the owner's.
+
 - PDCurses (SDL2 backend) draws into an off-screen surface that `ps5main.c`
   presents with OpenGL through a persistently mapped buffer; the hint bar is
   drawn into rows below the curses area (`draw_hints`, `ps5main.c`).
@@ -236,23 +253,33 @@ diagonals, rotated clockwise: ↑ north-west, → north-east, ↓ south-east,
   `there_cmd_menu`), since curses cannot otherwise tell where a menu came
   from and matching prompt text is fragile. *Made in review.*
 - **Question radial:** `yn_function` prompts with up to 8 answers show as a
-  radial (clicked); y south (✕'s place), n east, q north, others in the
-  remaining slices in order; Escape and `#` never get a slice.
+  radial (clicked). Following GnollHack's y/n rule (Y answers Yes, X answers
+  No, focus starts on the default) and Amphitere's `NH_Question` (Y = the
+  default): y sits north (△'s place) and △ answers it directly, n sits west
+  (□'s place) and □ answers it directly, others fill south, east, then the
+  diagonals; ✕ with the stick centred answers the default; ○ is Escape.
+  Escape and `#` never get a slice.
 - **Direction radial:** shown for "In what direction?". D-pad and left stick
-  answer at once, ✕ is self (`.`), L1/R1 up/down (`<`/`>`), ○ cancels.
+  answer at once, ✕ is self (`.`), L1/R1 up/down (`<`/`>`), ○ cancels. As
+  in GnollHack's direction radial, when a trigger's command (R2 Fire) raised
+  the prompt and the trigger is still held, it is a held radial: aim and
+  release the trigger to fire that way; release centred cancels.
 
 Radials are drawn by the presenter over the presented frame, never into
 PDCurses's pixels, and appear only while the game waits for input.
 
 ### Other contexts
 
-| Context | Controls |
-|---|---|
-| Menu | D-pad ↑↓ move the highlight (repeats), L1/R1 page, ✕ select (pick one) or toggle (pick any), △ done, ○ back, L2/R2 count (held repeats) |
-| Text to read | D-pad ↑↓ / L1/R1 page, ✕ or ○ close |
-| `>>` | ✕ continue, ○ skip the turn's messages; directions ignored |
-| Position | Every current binding kept: stick/d-pad move, ✕ pick (`.`), □ pick without describing (`,`), touchpad pick and describe in full (`:`), L3 pick once (`;`), R3 help (`?`), L1/R1 previous/next thing of interest, L2/R2 previous/next monster, △ back to self, ○ cancel (matches GnollHack). *Kept whole, made in review.* |
-| Text entry | System keyboard as now; in-game keyboard fallback as now |
+Each row follows a reference, not the current port (owner's rule: the
+existing PS5 controller code is hacky and fragile and is not a source).
+
+| Context | Controls | Source |
+|---|---|---|
+| Menu | Left stick / d-pad ↑↓ move the focus (repeat); d-pad ←→ page; ✕ select (pick one) or toggle (pick any); **hold ✕ 0.5 s** on a row to set its count (↑↓ change, ✕ set, ○ cancel); □ OK (accept the selection); △ All/None (pick any); L1/R1 previous/next section heading; L2/R2 first/last row; ○ cancel | GnollHack "Menus, Dialogs and Text Windows"; Amphitere `MenuFragment` (L2/R2 ends, count on a row) |
+| Text to read | Left stick / d-pad ↑↓ scroll, L1/R1 page, L2/R2 start/end, ✕ or ○ close | GnollHack "Text viewer" |
+| `>>` | ✕ continue, ○ skip the turn's messages; directions ignored | Amphitere `MORE_PROMPT` context |
+| Position | Left stick moves the cursor, 8 squares at a time at full push; d-pad moves 1; ✕ select, ○ cancel, L1/R1 previous/next interesting spot, L2/R2 previous/next monster, △ cursor to the hero | GnollHack "Choosing a position" |
+| Text entry | The system keyboard opens as soon as the prompt appears; its OK submits, its cancel cancels the prompt; if it cannot open, the prompt is cancelled and a message says why (no keyboard drawn in the game) | GnollHack "Text fields" (getline opens the keyboard at once) |
 
 All of these are rows in `padbindings.txt`, not code.
 
@@ -285,11 +312,13 @@ picks the mechanism (see "Left to the builder").
 
 ### What leaves `win/curses`
 
-Removed: `ps5_pad_key`'s mapping tables (`cursmisc.c`), the button-row
-dialog, the hint numbering in `cursdial.h`. Kept as thin hooks calling
-`ps5_pad_*`: context push/pop at menu, question, `>>` and getline; menu
-highlight navigation (curses menus only take letters otherwise); handing a
-small `PICK_ONE` menu or question to the radial; the system keyboard.
+Every existing `PS5_CONTROLLER` block is removed: `ps5_pad_key`'s tables
+(`cursmisc.c`), the button-row dialog, the menu highlight and count code,
+the drawn keyboard, the hint numbering in `cursdial.h`. Added fresh, as thin
+hooks calling `ps5_pad_*`: context push/pop at menu, question, `>>` and
+getline; a menu focus written to the GnollHack/Amphitere menu rules above
+(curses menus only take letters otherwise); handing a small `PICK_ONE` menu
+or question to the radial; the system keyboard call.
 Unrelated fixes in those patches (the idle-checkpoint guard,
 `curses_read_poskey`, the `ret > 255` guard in `curses_block`) stay.
 
@@ -325,6 +354,6 @@ Unrelated fixes in those patches (the idle-checkpoint guard,
   a key bound at start-up).
 - Radial drawing method (a second overlay buffer composited by the presenting
   shader is suggested), sizes, colours, badge art.
-- Exact timings (radial delay 250 ms, repeat 350/110 ms as now) as named
-  constants.
+- Nothing on timing: the values are fixed from the references (see
+  Constraints).
 - Command-page contents beyond the groups named.
