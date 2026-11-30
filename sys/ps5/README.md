@@ -15,35 +15,57 @@ backend**.
 
 ### Playing with the DualSense
 
-Every button shows its meaning in a hint bar at the bottom of the screen,
-which changes with what is on screen.
+The controls follow three projects that had already solved gamepad NetHack:
+[GnollHack](https://github.com/hyvanmielenpelit/GnollHack) (shoulder
+layers, radials, menus, picking a spot),
+[Amphitere](https://github.com/fancypantalons/Amphitere) (bindings by
+screen, button combinations, bindings as data) and
+[Polypiled](https://github.com/kafuji/Polypiled) (presses never leaking from
+one screen into the next, the run button, commands sent by name). Every
+binding is a row in [`pad/padbindings.txt`](pad/padbindings.txt). The Create
+button is never used: the console keeps it for captures.
 
-| Button | On the map | In a menu | Picking a spot | A direction |
-|---|---|---|---|---|
-| D-pad / left stick | Move (the stick does diagonals; hold to walk) | Move the highlight | Move the cursor | The direction |
-| ✕ Cross | Actions for where you stand | Select the highlighted entry | Select | Here (yourself) |
-| ○ Circle | Cancel | Back | Cancel | Cancel |
-| □ Square | Actions for where you stand | Toggle the entry (pick several) | Select, briefly | |
-| △ Triangle | Inventory (pick an item for what you can do with it) | Done | Back to yourself | |
-| Options | Command menu, every command described | | | |
-| L1 / R1 | Go up / down stairs | Previous / next page | Previous / next thing of interest | Up / down |
-| L2 / R2 | Search / rest | Fewer / more: a count ("drop 5 of the arrows"); hold to count fast | Previous / next monster | |
-| Touchpad | Look here | | Select, describing it in full | |
-| L3 / R3 | Look at something / help | | Select once / help | |
+**On the map**
 
-- **Questions** with a few answers ("Really save?", "Old game in
-  progress…") appear as a row of buttons: left and right choose, Cross
-  confirms.
-- **Items**: "What do you want to eat?" and the like open a menu of the
-  likely items at once (`force_invmenu`), with "list everything" at the end.
-- **`>>` (more messages)**: Cross continues; Circle skips the rest of the
-  turn's messages. The d-pad does nothing there, so walking into a message
-  never dismisses it unread.
-- **Text** (names, engravings, wishes): the PS5's own on-screen keyboard.
-  If it can't open, a keyboard drawn in the game: the d-pad picks a key,
-  Cross types it, Square deletes, Triangle is a space, Options finishes and
-  Circle cancels.
-- The hint bar at the bottom always shows what the buttons do right now.
+| Button | Alone | L1 held: Items | R1 held: Fight & Magic |
+|---|---|---|---|
+| ✕ | Act here: what is special about your square (stairs, a fountain, things on the floor). One choice runs at once; several open a radial | Apply | Throw |
+| □ | Pick up | Eat | Zap |
+| ○ | Search | Quaff | Cast |
+| △ | Inventory | Read | Pray |
+| D-pad ↑ ↓ ← → | Move (two together: a diagonal) | Wear, Take off, Wield, Drop several | Kick, Fight, Swap weapons, Engrave |
+
+- **Left stick:** walk, 8 ways; hold to keep walking. **L2 held** with a
+  direction: run.
+- **R2:** fire what is quivered. **L3:** look at something. **R3:** do the
+  last command again. **Touchpad:** message history.
+- **Right stick pushed + ✕:** act on the square next to you that way (open a
+  door, chat, loot).
+- **Options:** the command pages: every other command, by group, in a
+  radial. L1 and R1 change the page, the stick and ✕ choose, ○ closes.
+
+**Radials teach their own shortcuts.** Hold L1 or R1 for a moment and its
+radial appears: eight slices, each where its button sits on the pad (△ at
+the top, ✕ at the bottom, □ left, ○ right, the d-pad's on the diagonals),
+each with the chord that fires it ("Eat · L1+Square"). Push the stick toward
+a slice and let go of L1 to choose it; let go with the stick centred and
+nothing happens. Or press the button while holding L1, before the radial has
+even appeared. The command pages name the chord for every command that has
+one, and "pages only" for the rest.
+
+**Everywhere else**
+
+| Screen | Controls |
+|---|---|
+| Menus | Stick or d-pad ↑↓ move the highlight, ←→ page; ✕ selects (or ticks, where you pick several); hold ✕ to set a count; □ OK; △ all or none; L1/R1 previous/next section; L2/R2 first/last row; ○ cancel |
+| Text to read | ↑↓ scroll, L1/R1 page, L2/R2 start/end, ✕ or ○ close |
+| `>>` (more messages) | ✕ continue, ○ skip the turn's messages; directions do nothing, so walking never dismisses a message unread |
+| Questions ("Really attack?") | A radial: yes is △'s slice, no is □'s; △ and □ answer directly, the stick and ✕ choose, ✕ alone gives the default, ○ cancels |
+| "In what direction?" | D-pad or stick, ✕ yourself, L1/R1 up/down, ○ cancel. After R2 (fire), keep R2 held, aim, and let go to fire that way |
+| Picking a spot | Stick moves the cursor (8 squares at a full push), d-pad one; ✕ select; L1/R1 previous/next thing of interest, L2/R2 previous/next monster; △ back to you; ○ cancel |
+| Typing (names, engravings, wishes) | The PS5's own keyboard opens at once; cancelling it cancels the prompt |
+
+The hint strip at the bottom always shows what the buttons do right now.
 
 You play under your PSN name. Saves go to the title's own storage. If you
 close the game from the home screen without saving, NetHack offers to
@@ -119,9 +141,18 @@ every earlier version tag. The catalog's update job then picks the release up.
 - **Input order.** PDCurses's SDL port looks for a window redraw by taking
   the first queued event and pushing it back on at the end, which reorders
   presses that queue up behind a slow frame. `ps5main.c` wraps
-  `PDC_pump_and_peep` with a version that only peeks. PDCurses also drops
-  arrows and function keys read from a window without keypad mode, so the
-  controller's prompts read keys through `curses_getch()`.
+  `PDC_pump_and_peep` with a version that only peeks.
+- **The controller module.** `pad/` holds the DualSense code, one job a
+  file: the bindings table and its parser, the stick normalizer, the chord
+  tracker (layers, repeat, long press, latches), the context stack, radial
+  slices, and dispatch (a binding into NetHack keys) are plain C with host
+  tests (`make -C pad test`, a verdict per case). `pad.c` wires them to
+  SDL's joystick events, `pad_draw.c` draws the hint strip and radials into
+  an overlay the presenter lays over the frame, and `pad_nethack.c` reads
+  the game's state. `win/curses` and `src/cmd.c` carry only thin hooks
+  (`PS5_CONTROLLER`, `pad/pad_hooks.h`): curses reports each menu, question,
+  `>>` and text prompt it opens and closes. Commands are sent by name: the
+  key they are bound to, or `#name` and Return (so `extmenu` is off).
 - **The system keyboard.** A title isn't given libSceImeDialog, and once
   it's loaded `sceKernelDlsym` finds none of its functions (`0x80020003`).
   What works is to link them as ordinary imports, through the SDK's
@@ -131,10 +162,13 @@ every earlier version tag. The catalog's update job then picks the release up.
   then. Until then the import's address reads 0, so `ps5main.c` calls the
   functions directly, never through a pointer. This is
   [PS5_DevilutionX](https://github.com/griches/PS5_DevilutionX)'s method for
-  the mouse library. The keyboard drawn in the game stays as the fallback.
+  the mouse library. If it cannot open, the prompt is cancelled with a
+  message.
 - **Debugging.** `make -f Makefile.native EXTRA=-DPS5_SCREENSHOT` builds a
-  title that plays as `perftest` (never the player's game), types the
-  contents of `/data/nethack-input.txt`, saves the screen to
+  title that plays as `perftest` (never the player's game), plays the
+  script in `/data/nethack-input.txt` through the controller module (codes
+  in `ps5main.c`: `^X` Cross, `^{1^S^}1` L1+Square, `^a6` the stick left,
+  `^w` a wait; other text is typed), saves the screen and its overlay to
   `/data/nethack-screen.bmp` whenever the game waits (at most once a
   second), and logs `perf:` lines: per key, the time until the game waits
   again, its frames, upload and swap; and gaps in reading the pad. It also
@@ -192,18 +226,19 @@ A USB keyboard works for every command. On the DualSense:
 | L2 | `s` | Search |
 | R2 | `.` | Rest |
 | Options | `#` | Extended command |
-| Share | `?` | Help |
 | Touchpad click | `:` | Look here |
 | L3 | `;` | Farlook |
 | R3 | `x` | Swap weapons |
 
-To change a mapping, edit the `button_map` table in `ps5main.c`.
+To change a mapping in the payload, edit the `button_map` table in
+`ps5main.c`. The native title's bindings are `pad/padbindings.txt`.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `ps5main.c` | `SDL_main` entry point. Sets up the data directory, maps the controller to keys, preloads a 2× font, then calls NetHack's `main` (compiled as `nethack_main`). |
+| `ps5main.c` | Entry point. Sets up the data directory, preloads a 2× font, presents the screen (native title), feeds the controller module (native title) or maps buttons to keys (payload), then calls NetHack's `main` (compiled as `nethack_main`). |
+| `pad/` | The native title's DualSense module and its bindings, `padbindings.txt`; `make -C pad test` runs its host tests. |
 | `Makefile` | Cross-compiles NetHack, Lua, and PDCursesMod (pdcurses plus the sdl2 backend) and links them against SDL2. |
 | `setup.sh` | One-time setup of the dependencies, into `deps/` (gitignored). |
 | `homebrew.js` | Entry for the websrv homebrew launcher. |

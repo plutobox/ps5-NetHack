@@ -56,7 +56,6 @@ static const SDL_Keycode button_map[B_COUNT] = {
     [B_SQUARE] = ',',    /* pick up */
     [B_TRIANGLE] = 'i',  /* inventory */
     [B_TOUCHPAD] = ':',  /* look here */
-    [B_SHARE] = '?',     /* help */
     [B_OPTIONS] = '#',   /* extended command */
     [B_L3] = ';',        /* farlook */
     [B_R3] = 'x',        /* swap weapons */
@@ -142,6 +141,7 @@ static void refresh_hints(void);
 
 #ifdef PS5_SCREENSHOT
 static void save_screenshot(void);
+static void script_poll(void);
 #endif
 int __real_SDL_PollEvent(SDL_Event *e);
 int __wrap_SDL_PollEvent(SDL_Event *e)
@@ -158,6 +158,9 @@ int __wrap_SDL_PollEvent(SDL_Event *e)
         }
         return 1;
     }
+#ifdef PS5_SCREENSHOT
+    script_poll();
+#endif
     ps5_pad_poll(SDL_GetTicks()); /* may send keys: repeats, settles */
     if (__real_SDL_PollEvent(e))
         return 1;
@@ -1133,44 +1136,121 @@ int ps5_text_input(const char *prompt, char *answer, int size)
 }
 
 #ifdef PS5_SCREENSHOT
-/* Debug builds: type the contents of /data/nethack-input.txt, then remove
- * it, so the game can be driven over FTP.  "\n" is Return, and ^ escapes
- * the controller: ^[ Circle (Escape), ^X Cross, ^S Square, ^T Triangle,
- * ^O Options, ^C Create, ^P the touchpad, ^U ^D ^L ^R the d-pad, ^1 ^2 L1
- * and R1, ^3 ^4 L2 and R2, ^5 ^6 L3 and R3. */
-static Uint32 remote_keys(Uint32 interval, void *unused)
-{
-    static const struct { char code; SDL_Keycode sym; } escapes[] = {
-        { '[', SDLK_ESCAPE }, { 'X', SDLK_F1 }, { 'S', SDLK_F2 },
-        { 'T', SDLK_F3 },     { 'O', SDLK_F4 }, { 'C', SDLK_F5 },
-        { 'P', SDLK_F6 },     { 'U', SDLK_UP },
-        { 'D', SDLK_DOWN },   { 'L', SDLK_LEFT }, { 'R', SDLK_RIGHT },
-        { '1', SDLK_F7 },     { '2', SDLK_F8 },   { '3', SDLK_F9 },
-        { '4', SDLK_F10 },    { '5', SDLK_F11 },  { '6', SDLK_F12 },
-    };
-    FILE *fp = fopen("/data/nethack-input.txt", "r");
-    char keys[256];
-    size_t n, i, e;
+/* Debug builds: play the script in /data/nethack-input.txt, then remove
+ * it, so the game can be driven over FTP.  The script becomes joystick
+ * events handed to the pad module, the same path as the DualSense:
+ *
+ *   ^X ^[ ^S ^T     Cross, Circle, Square, Triangle (press and release)
+ *   ^O ^P           Options, the touchpad
+ *   ^U ^D ^L ^R     the d-pad
+ *   ^1 .. ^6        L1 R1 L2 R2 L3 R3
+ *   ^{c  ^}c        hold, release button c (one of the codes above):
+ *                   ^{1^S^}1 is L1+Square
+ *   ^aN  ^a.        the left stick pushed to direction N (0 north .. 7
+ *                   north-west), or centred
+ *   ^w              wait 300 ms (radials open after 250)
+ *   \n, other text  typed as keys
+ *
+ * There is no code for the Create button.  The script is played from the
+ * main thread's polling (ps5_pad_poll's caller), never a timer thread, as
+ * the pad's state belongs to that thread. */
+static char script[512];
+static size_t script_len, script_pos;
+static Uint32 script_resume, script_checked;
 
-    (void) unused;
-    if (!fp)
-        return interval;
-    n = fread(keys, 1, sizeof keys - 1, fp);
-    fclose(fp);
-    remove("/data/nethack-input.txt");
-    for (i = 0; i < n; i++) {
-        if (keys[i] == '^' && i + 1 < n) {
-            for (e = 0; e < SDL_arraysize(escapes); e++)
-                if (escapes[e].code == keys[i + 1])
-                    push_key(escapes[e].sym);
-            i++;
-        } else if (keys[i] == '\n') {
-            push_key(SDLK_RETURN);
-        } else {
-            push_key((unsigned char) keys[i]);
+static int script_button(char code)
+{
+    static const struct { char code; Uint8 sdl; } buttons[] = {
+        { 'X', 0 },  { '[', 1 },  { 'S', 2 },  { 'T', 3 },  { 'P', 4 },
+        { 'O', 6 },  { '5', 7 },  { '6', 8 },  { '1', 9 },  { '2', 10 },
+        { 'U', 11 }, { 'D', 12 }, { 'L', 13 }, { 'R', 14 }, { '3', 15 },
+        { '4', 16 },
+    };
+    size_t i;
+
+    for (i = 0; i < SDL_arraysize(buttons); i++)
+        if (buttons[i].code == code)
+            return buttons[i].sdl;
+    return -1;
+}
+
+static void script_send_button(int sdl, int down)
+{
+    SDL_Event e;
+
+    memset(&e, 0, sizeof e);
+    e.type = down ? SDL_JOYBUTTONDOWN : SDL_JOYBUTTONUP;
+    e.jbutton.button = (Uint8) sdl;
+    e.jbutton.state = down ? SDL_PRESSED : SDL_RELEASED;
+    (void) ps5_pad_handle_event(&e);
+}
+
+static void script_send_stick(int dir)
+{
+    static const int dx[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+    static const int dy[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+    SDL_Event e;
+
+    memset(&e, 0, sizeof e);
+    e.type = SDL_JOYAXISMOTION;
+    e.jaxis.axis = 0;
+    e.jaxis.value = (Sint16) (dir < 0 ? 0 : dx[dir] * 26000);
+    (void) ps5_pad_handle_event(&e);
+    e.jaxis.axis = 1;
+    e.jaxis.value = (Sint16) (dir < 0 ? 0 : dy[dir] * 26000);
+    (void) ps5_pad_handle_event(&e);
+}
+
+/* Play the script up to its next wait; load a new one every half second. */
+static void script_poll(void)
+{
+    Uint32 now = SDL_GetTicks();
+
+    if (script_pos >= script_len) {
+        FILE *fp;
+
+        if (!SDL_TICKS_PASSED(now, script_checked + 500))
+            return;
+        script_checked = now;
+        if (!(fp = fopen("/data/nethack-input.txt", "r")))
+            return;
+        script_len = fread(script, 1, sizeof script - 1, fp);
+        fclose(fp);
+        remove("/data/nethack-input.txt");
+        script_pos = 0;
+        printf("script: %zu bytes\n", script_len);
+    }
+    if (!SDL_TICKS_PASSED(now, script_resume))
+        return;
+    while (script_pos < script_len) {
+        char c = script[script_pos++];
+        int b;
+
+        if (c != '^' || script_pos >= script_len) {
+            push_key(c == '\n' ? SDLK_RETURN : (unsigned char) c);
+            continue;
+        }
+        c = script[script_pos++];
+        if (c == 'w') {
+            script_resume = now + 300;
+            return;
+        }
+        if (c == 'a' && script_pos < script_len) {
+            c = script[script_pos++];
+            script_send_stick(c >= '0' && c <= '7' ? c - '0' : -1);
+            continue;
+        }
+        if ((c == '{' || c == '}') && script_pos < script_len) {
+            b = script_button(script[script_pos++]);
+            if (b >= 0)
+                script_send_button(b, c == '{');
+            continue;
+        }
+        if ((b = script_button(c)) >= 0) {
+            script_send_button(b, 1);
+            script_send_button(b, 0);
         }
     }
-    return interval;
 }
 #endif
 
@@ -1353,9 +1433,6 @@ int main(int argc, char **argv)
     SDL_SetEventFilter(input_filter, NULL);
     for (i = 0; i < SDL_NumJoysticks(); i++)
         SDL_JoystickOpen(i);
-#ifdef PS5_SCREENSHOT
-    SDL_AddTimer(500, remote_keys, NULL);
-#endif
 
     nh_argv[nh_argc++] = "/app0/eboot.bin";
     nh_argv[nh_argc++] = "-u";
