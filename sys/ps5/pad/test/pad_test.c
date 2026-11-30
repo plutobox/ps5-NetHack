@@ -139,6 +139,111 @@ static void test_bindings_pages_numbered(void)
     CHECK(b.rows[3].page == 0);
 }
 
+/* ---- the default table (Task 2) ------------------------------------- */
+
+#include <ctype.h>
+
+#include "pad_default_bindings.h"
+
+static void test_bindings_fallback_is_valid(void)
+{
+    int status = ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                        sizeof err);
+
+    if (status != 0)
+        snprintf(case_why, sizeof case_why, "%s", err);
+    CHECK(status == 0);
+    CHECK(b.count > 0);
+}
+
+static void test_bindings_no_create_anywhere(void)
+{
+    const char *p;
+
+    for (p = ps5_pad_default_bindings; *p; p++) {
+        static const char word[] = "create";
+        size_t i;
+
+        for (i = 0; word[i] && tolower((unsigned char) p[i]) == word[i]; i++)
+            ;
+        CHECK(word[i] != '\0');
+    }
+}
+
+/* Every cmd: names a real extended command: test/known_cmds.txt holds the
+ * names in extcmdlist (src/cmd.c), one per line, made by known_cmds.sh. */
+static void test_bindings_cmds_exist(void)
+{
+    static char known[8192];
+    FILE *fp = fopen("test/known_cmds.txt", "r");
+    size_t n;
+    int i;
+
+    CHECK(fp != NULL);
+    if (!fp)
+        return;
+    n = fread(known + 1, 1, sizeof known - 3, fp);
+    fclose(fp);
+    known[0] = '\n';
+    known[n + 1] = '\0';
+    CHECK(n > 1000); /* the real list, not an empty file */
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    for (i = 0; i < b.count; i++) {
+        char needle[48];
+
+        if (b.rows[i].action.kind != PS5_PAD_ACT_CMD)
+            continue;
+        snprintf(needle, sizeof needle, "\n%s\n", b.rows[i].action.arg);
+        if (!strstr(known, needle) && !case_failed) {
+            case_failed = 1;
+            snprintf(case_why, sizeof case_why, "unknown command '%s'",
+                     b.rows[i].action.arg);
+        }
+    }
+}
+
+static void test_bindings_layers_full(void)
+{
+    int layer, slot;
+
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    for (layer = PS5_PAD_LAYER_L1; layer <= PS5_PAD_LAYER_R1; layer++) {
+        int count = 0, i;
+
+        for (slot = 0; slot < 8; slot++)
+            CHECK(ps5_pad_bindings_find(&b, PS5_PAD_CTX_MAP,
+                                        (enum ps5_pad_layer) layer,
+                                        (enum ps5_pad_button) slot) != NULL);
+        for (i = 0; i < b.count; i++)
+            count += b.rows[i].context == PS5_PAD_CTX_MAP
+                     && b.rows[i].layer == (enum ps5_pad_layer) layer;
+        CHECK(count == 8);
+    }
+}
+
+static void test_bindings_pages_max8(void)
+{
+    int per_page[PS5_PAD_MAX_BINDINGS] = { 0 };
+    int i, pages = 0;
+
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    for (i = 0; i < b.count; i++) {
+        if (b.rows[i].context != PS5_PAD_CTX_PAGES)
+            continue;
+        CHECK(b.rows[i].button < 8);
+        CHECK(b.rows[i].page >= 0);
+        per_page[b.rows[i].page]++;
+        if (b.rows[i].page + 1 > pages)
+            pages = b.rows[i].page + 1;
+    }
+    CHECK(pages == 8);
+    for (i = 0; i < pages; i++)
+        CHECK(per_page[i] >= 1 && per_page[i] <= 8);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -156,6 +261,11 @@ static const struct test_case cases[] = {
     CASE(test_bindings_rejects_unknown),
     CASE(test_bindings_parse_error_leaves_table_empty),
     CASE(test_bindings_pages_numbered),
+    CASE(test_bindings_fallback_is_valid),
+    CASE(test_bindings_no_create_anywhere),
+    CASE(test_bindings_cmds_exist),
+    CASE(test_bindings_layers_full),
+    CASE(test_bindings_pages_max8),
 };
 
 int main(void)

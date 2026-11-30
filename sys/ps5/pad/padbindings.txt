@@ -1,0 +1,182 @@
+# sys/ps5/pad/padbindings.txt: what every DualSense button does, by screen.
+# Installed at /app0/padbindings.txt and compiled in as the fallback.
+# Format: sys/ps5/pad/pad_bindings.h.  The capture button is never bound.
+#
+# Sources: the row shape is Amphitere's default_keybindings/generic.json;
+# L1/R1 as held layers and the menu, text and position rules are
+# GnollHack's (DEVEL/gamepad_controls.md); L2 held to run is Polypiled's
+# run_modifier.  Commands are NetHack extended-command names.
+
+# ---- the map, nothing held ------------------------------------------------
+map  -  cross     pad:here          "Act here"      interact
+map  -  square    cmd:pickup        "Pick up"       items
+map  -  circle    cmd:search        "Search"        move
+map  -  triangle  cmd:inventory     "Inventory"     items
+map  -  up        pad:move          "Move"          move
+map  -  down      pad:move          "Move"          move
+map  -  left      pad:move          "Move"          move
+map  -  right     pad:move          "Move"          move
+map  -  l2        pad:run           "Run"           move
+map  -  r2        cmd:fire          "Fire"          fight
+map  -  l3        cmd:glance        "Look at"       info
+map  -  r3        cmd:repeat        "Again"         system
+map  -  touchpad  cmd:prevmsg       "Messages"      info
+map  -  options   pad:pages         "Commands"      system
+
+# ---- the map, L1 held: Items ----------------------------------------------
+map  L1 cross     cmd:apply         "Apply"         items
+map  L1 square    cmd:eat           "Eat"           items
+map  L1 circle    cmd:quaff         "Quaff"         items
+map  L1 triangle  cmd:read          "Read"          items
+map  L1 up        cmd:wear          "Wear"          items
+map  L1 down      cmd:takeoff       "Take off"      items
+map  L1 left      cmd:wield         "Wield"         items
+map  L1 right     cmd:droptype      "Drop several"  items
+
+# ---- the map, R1 held: Fight & Magic --------------------------------------
+map  R1 cross     cmd:throw         "Throw"         fight
+map  R1 square    cmd:zap           "Zap"           fight
+map  R1 circle    cmd:cast          "Cast"          fight
+map  R1 triangle  cmd:pray          "Pray"          fight
+map  R1 up        cmd:kick          "Kick"          fight
+map  R1 down      cmd:fight         "Fight"         fight
+map  R1 left      cmd:swap          "Swap weapons"  fight
+map  R1 right     cmd:engrave       "Engrave"       fight
+
+# ---- menus: GnollHack "Menus, Dialogs and Text Windows"; Amphitere
+#      MenuFragment (L2/R2 first/last row, a count on a row) --------------
+menu_one  -  up        pad:focus_up      "Move"       -
+menu_one  -  down      pad:focus_down    "Move"       -
+menu_one  -  left      pad:page_prev     "Page"       -
+menu_one  -  right     pad:page_next     "Page"       -
+menu_one  -  cross     pad:select        "Select"     -  long:pad:count
+menu_one  -  square    pad:ok            "OK"         -
+menu_one  -  l1        pad:section_prev  "Section"    -
+menu_one  -  r1        pad:section_next  "Section"    -
+menu_one  -  l2        pad:first         "First"      -
+menu_one  -  r2        pad:last          "Last"       -
+menu_one  -  circle    key:\e            "Cancel"     -
+
+menu_any  -  up        pad:focus_up      "Move"       -
+menu_any  -  down      pad:focus_down    "Move"       -
+menu_any  -  left      pad:page_prev     "Page"       -
+menu_any  -  right     pad:page_next     "Page"       -
+menu_any  -  cross     pad:toggle        "Toggle"     -  long:pad:count
+menu_any  -  square    pad:ok            "OK"         -
+menu_any  -  triangle  pad:all_none      "All/None"   -
+menu_any  -  l1        pad:section_prev  "Section"    -
+menu_any  -  r1        pad:section_next  "Section"    -
+menu_any  -  l2        pad:first         "First"      -
+menu_any  -  r2        pad:last          "Last"       -
+menu_any  -  circle    key:\e            "Cancel"     -
+
+# ---- text to read: GnollHack text viewer ----------------------------------
+text  -  up        pad:focus_up      "Scroll"     -
+text  -  down      pad:focus_down    "Scroll"     -
+text  -  l1        pad:page_prev     "Page"       -
+text  -  r1        pad:page_next     "Page"       -
+text  -  l2        pad:first         "Start"      -
+text  -  r2        pad:last          "End"        -
+text  -  cross     key:\e            "Close"      -
+text  -  circle    key:\e            "Close"      -
+
+# ---- >> (--More--): Amphitere MORE_PROMPT ---------------------------------
+more  -  cross     key:\n            "Continue"       -
+more  -  circle    key:\e            "Skip messages"  -
+
+# ---- a single-key prompt that is not a question radial --------------------
+prompt  -  cross     key:\n          "Confirm"     -
+prompt  -  square    key:*           "Everything"  -
+prompt  -  triangle  key:?           "List"        -
+prompt  -  circle    key:\e          "Cancel"      -
+
+# ---- "In what direction?": GnollHack direction radial ---------------------
+direction  -  up      pad:move       "Direction"  -
+direction  -  down    pad:move       "Direction"  -
+direction  -  left    pad:move       "Direction"  -
+direction  -  right   pad:move       "Direction"  -
+direction  -  cross   key:.          "Here"       -
+direction  -  l1      key:<          "Up"         -
+direction  -  r1      key:>          "Down"       -
+direction  -  circle  key:\e         "Cancel"     -
+
+# ---- picking a spot: GnollHack "Choosing a position" ----------------------
+position  -  up        pad:move      "Move"         -
+position  -  down      pad:move      "Move"         -
+position  -  left      pad:move      "Move"         -
+position  -  right     pad:move      "Move"         -
+position  -  cross     key:.         "Select"       -
+position  -  l1        key:A         "Interesting"  -
+position  -  r1        key:a         "Interesting"  -
+position  -  l2        key:M         "Monsters"     -
+position  -  r2        key:m         "Monsters"     -
+position  -  triangle  key:@         "Hero"         -
+position  -  circle    key:\e        "Cancel"       -
+
+# ---- radials whose slices are made at run time ----------------------------
+context   -  circle  key:\e          "Close"  -
+question  -  circle  key:\e          "Close"  -
+
+# ---- the command pages (Options): slots cross, square, circle, triangle,
+#      up, down, left, right.  #quit is deliberately absent. ---------------
+pages  -  cross     cmd:apply        "Apply"         items
+pages  -  square    cmd:eat          "Eat"           items
+pages  -  circle    cmd:quaff        "Quaff"         items
+pages  -  triangle  cmd:read         "Read"          items
+pages  -  up        cmd:wear         "Wear"          items
+pages  -  down      cmd:takeoff      "Take off"      items
+pages  -  left      cmd:wield        "Wield"         items
+pages  -  right     cmd:droptype     "Drop several"  items
+
+pages  -  cross     cmd:puton        "Put on"        items2
+pages  -  square    cmd:remove       "Remove"        items2
+pages  -  circle    cmd:quiver       "Quiver"        items2
+pages  -  triangle  cmd:adjust       "Adjust"        items2
+pages  -  up        cmd:dip          "Dip"           items2
+pages  -  down      cmd:rub          "Rub"           items2
+pages  -  left      cmd:invoke       "Invoke"        items2
+pages  -  right     cmd:tip          "Tip"           items2
+
+pages  -  cross     cmd:throw        "Throw"         fight
+pages  -  square    cmd:zap          "Zap"           fight
+pages  -  circle    cmd:cast         "Cast"          fight
+pages  -  triangle  cmd:pray         "Pray"          fight
+pages  -  up        cmd:kick         "Kick"          fight
+pages  -  down      cmd:fight        "Fight"         fight
+pages  -  left      cmd:swap         "Swap weapons"  fight
+pages  -  right     cmd:engrave      "Engrave"       fight
+
+pages  -  cross     cmd:fire         "Fire"          fight2
+pages  -  square    cmd:enhance      "Enhance"       fight2
+pages  -  circle    cmd:turn         "Turn undead"   fight2
+pages  -  triangle  cmd:monster      "Monster power" fight2
+
+pages  -  cross     cmd:open         "Open"          interact
+pages  -  square    cmd:close        "Close"         interact
+pages  -  circle    cmd:loot         "Loot"          interact
+pages  -  triangle  cmd:chat         "Chat"          interact
+pages  -  up        cmd:force        "Force lock"    interact
+pages  -  down      cmd:untrap       "Untrap"        interact
+pages  -  left      cmd:sit          "Sit"           interact
+pages  -  right     cmd:offer        "Offer"         interact
+
+pages  -  cross     cmd:travel       "Travel"        move
+pages  -  square    cmd:up           "Go up"         move
+pages  -  circle    cmd:down         "Go down"       move
+pages  -  triangle  cmd:ride         "Ride"          move
+pages  -  up        cmd:jump         "Jump"          move
+pages  -  down      cmd:wait         "Wait"          move
+
+pages  -  cross     cmd:look         "Look here"     info
+pages  -  square    cmd:terrain      "Terrain"       info
+pages  -  circle    cmd:overview     "Overview"      info
+pages  -  triangle  cmd:attributes   "Attributes"    info
+pages  -  up        cmd:known        "Discoveries"   info
+pages  -  down      cmd:showspells   "Spells"        info
+pages  -  left      cmd:seeall       "Equipment"     info
+pages  -  right     cmd:prevmsg      "Messages"      info
+
+pages  -  cross     cmd:save         "Save"          system
+pages  -  square    cmd:options      "Options"       system
+pages  -  circle    cmd:help         "Help"          system
+pages  -  triangle  cmd:annotate     "Annotate"      system
