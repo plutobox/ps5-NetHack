@@ -193,6 +193,9 @@ mkdir -p "$out/root"
 sed 's/^MAXPLAYERS=.*/MAXPLAYERS=0/' "$nh/sys/unix/sysconf" > "$out/root/sysconf"
 grep -q '^MAXPLAYERS=0$' "$out/root/sysconf" || die "sysconf has no MAXPLAYERS"
 cp "$ps5dir/nethackrc" "$out/root/.nethackrc"
+# The controller's bindings (sys/ps5/pad): read at start, the same table
+# is compiled in as the fallback.
+cp "$ps5dir/pad/padbindings.txt" "$out/root/padbindings.txt"
 
 # Title metadata and art.
 rm -rf "$out/sce_sys"

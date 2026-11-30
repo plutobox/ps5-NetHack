@@ -11,6 +11,9 @@
 #include "cursmisc.h"
 #include "cursdial.h"
 #include "func_tab.h"
+#ifdef PS5_CONTROLLER
+#include "pad_hooks.h" /* sys/ps5/pad: the DualSense */
+#endif
 
 #if defined(FILENAME_CMP) && !defined(strcasecmp)
 #define strcasecmp FILENAME_CMP
@@ -93,27 +96,25 @@ static int menu_operation(WINDOW *win, nhmenu *menu, menu_op operation,
                                                    int page_num) NONNULLARG12;
 static void menu_clear_selections(nhmenu *menu) NONNULLARG1;
 static int menu_max_height(void);
+#ifdef PS5_CONTROLLER
+/* PS5: a focus row for the DualSense, following GnollHack's menu rules
+   (sys/ps5/pad/padbindings.txt): the pad's menu operations arrive as
+   KEY_F(1), one per operation, and ps5_pad_hook_menu_op_take() says which */
+struct ps5_menu_state {
+    nhmenu_item *focus; /* the focused selectable row, or NULL */
+    long count;         /* the count being set on it; -1 when not */
+};
+static boolean ps5_menu_op(WINDOW *win, nhmenu *menu, int how,
+                           struct ps5_menu_state *st, int *curpage,
+                           char *selectors, int *num_selected);
+static void ps5_menu_draw_focus(WINDOW *win, nhmenu *menu,
+                                struct ps5_menu_state *st, int curpage,
+                                char *selectors);
+static nhmenu_item *ps5_menu_first_on(nhmenu *menu, int page);
+static boolean ps5_menu_offer_radial(nhmenu *menu);
+#endif
 
 static nhmenu *nhmenus = NULL;  /* NetHack menu array */
-
-#ifdef PS5_CONTROLLER
-/* PS5: menus and prompts driven by a DualSense.  sys/ps5/ps5main.c sends the
-   d-pad as arrow keys and the buttons as function keys (see cursmisc.c):
-   menus get a highlight bar and single-letter prompts become buttons. */
-int ps5_curses_dialog = 0; /* PS5_DIALOG_MENU or _BUTTONS while one is open */
-static nhmenu_item *ps5_page_item(nhmenu *menu, int page, boolean last);
-static void ps5_draw_cursor(WINDOW *win, nhmenu *menu, nhmenu_item *cursor);
-static boolean ps5_menu_key(WINDOW *win, nhmenu *menu, int how, int key,
-                            nhmenu_item **cursor, int *curpage,
-                            int *num_selected, boolean *dismiss);
-static boolean ps5_buttons_fit(const char *choices);
-static int ps5_button_dialog(const char *prompt, const char *choices,
-                             char def);
-static boolean ps5_offers_list(const char *prompt);
-static void ps5_end_menu(int outer_dialog);
-static void ps5_keyboard_dialog(const char *prompt, char *answer, int size);
-static long ps5_count; /* a menu's count, set with L2 and R2; 0 for none */
-#endif
 
 /* maximum number of selector entries per page; if '$' is present
    it isn't counted toward maximum, so actual max per page is 53 */
@@ -143,16 +144,20 @@ curses_line_input_dialog(
     curses_got_input();
 
 #ifdef PS5_CONTROLLER
-    /* a controller has no keys to type with: the system's on-screen
-       keyboard (sys/ps5/ps5main.c), unless it cannot be opened */
-    switch (ps5_text_input(prompt, answer, buffer)) {
-    case 1: /* typed */
-        return;
-    case 0: /* cancelled: as ESC at the start of a typed answer */
-        Strcpy(answer, "\033");
-        return;
-    default: /* no system keyboard: one drawn here, played with the pad */
-        ps5_keyboard_dialog(prompt, answer, buffer);
+    /* PS5: the system keyboard opens at once (GnollHack: a getline prompt
+       opens the keyboard as soon as it appears); cancelled there, or
+       unavailable, the prompt is cancelled */
+    {
+        int typed;
+
+        ps5_pad_hook_push(PS5_PAD_CTX_GETLINE);
+        typed = ps5_text_input(prompt, answer, buffer);
+        ps5_pad_hook_pop(PS5_PAD_CTX_GETLINE);
+        if (typed != 1) {
+            if (typed < 0)
+                pline("No keyboard available.");
+            Strcpy(answer, "\033");
+        }
         return;
     }
 #endif
@@ -258,38 +263,15 @@ curses_character_input_dialog(const char *prompt, const char *choices,
     int x, y;
 #endif
 #ifdef PS5_CONTROLLER
-    int outer_dialog;
+    enum ps5_pad_context pad_ctx;
 #endif
 
     /* if messages were being suppressed for the remainder of the turn,
        re-activate them now that input is being requested */
     curses_got_input();
-
 #ifdef PS5_CONTROLLER
-    if (choices != NULL && ps5_buttons_fit(choices))
-        return ps5_button_dialog(prompt, choices, def);
-    if (choices == NULL) {
-        /* the core validates some answers itself, with the choices only
-           in the prompt's text: "Shall I pick ... for you? [ynaq]" */
-        const char *open = strrchr(prompt, '['), *close;
-        char text[BUFSZ], inline_choices[QBUFSZ];
-
-        if (open && (close = strchr(open, ']')) != 0 && !close[1]
-            && close - open - 1 < QBUFSZ && open - prompt < BUFSZ) {
-            (void) strncpy(inline_choices, open + 1, close - open - 1);
-            inline_choices[close - open - 1] = '\0';
-            if (ps5_buttons_fit(inline_choices)) {
-                (void) strncpy(text, prompt, open - prompt);
-                text[open - prompt] = '\0';
-                trimspaces(text);
-                return ps5_button_dialog(text, inline_choices, def);
-            }
-        }
-    }
-    outer_dialog = ps5_curses_dialog;
-    if (choices == NULL && program_state.input_state == otherInp
-        && ps5_offers_list(prompt))
-        ps5_curses_dialog = PS5_DIALOG_LIST;
+    /* PS5: a few answers show as a radial; none pushed without choices */
+    pad_ctx = ps5_pad_hook_question(prompt, choices, def);
 #endif
 
     if (svm.moves > 0 || !program_state.beyond_savefile_load) {
@@ -374,11 +356,7 @@ curses_character_input_dialog(const char *prompt, const char *choices,
     curs_set(1);
 #endif
     while (1) {
-#if defined(PDCURSES) && defined(PS5_CONTROLLER)
-        /* as the menus read keys: PDCurses drops the arrows and function
-           keys the controller sends on a window not in keypad mode */
-        answer = curses_getch();
-#elif defined(PDCURSES)
+#ifdef PDCURSES
         if (WIN_MESSAGE != WIN_ERR)
             answer = wgetch(message_window);
         else
@@ -450,10 +428,11 @@ curses_character_input_dialog(const char *prompt, const char *choices,
     } else {
         curses_clear_unhighlight_message_window();
     }
-
 #ifdef PS5_CONTROLLER
-    ps5_curses_dialog = outer_dialog;
+    if (pad_ctx != PS5_PAD_CTX_COUNT)
+        ps5_pad_hook_pop(pad_ctx);
 #endif
+
     return answer;
 }
 
@@ -1595,26 +1574,24 @@ menu_get_selections(WINDOW *win, nhmenu *menu, int how)
     boolean dismiss = FALSE;
     char selectors[256], groupaccels[256];
     nhmenu_item *menu_item_ptr;
-
 #ifdef PS5_CONTROLLER
-    nhmenu_item *cursor = NULL;
-    int ps5_outer_dialog = ps5_curses_dialog;
+    struct ps5_menu_state pad_menu;
+    enum ps5_pad_context pad_ctx = (how == PICK_NONE) ? PS5_PAD_CTX_TEXT
+                                   : (how == PICK_ONE) ? PS5_PAD_CTX_MENU_ONE
+                                                       : PS5_PAD_CTX_MENU_ANY;
 #endif
 
-#ifdef PS5_CONTROLLER
-    /* before the menu is drawn, so the hints change with it */
-    ps5_curses_dialog = how == PICK_NONE ? PS5_DIALOG_TEXT
-                        : how == PICK_ONE ? PS5_DIALOG_PICK
-                        : PS5_DIALOG_MENU;
-    ps5_count = 0L;
-#endif
     activemenu = win;
     menu_display_page(win, menu, curpage, selectors, groupaccels);
 #ifdef PS5_CONTROLLER
-    if (how != PICK_NONE) {
-        cursor = ps5_page_item(menu, curpage, FALSE);
-        ps5_draw_cursor(win, menu, cursor);
-    }
+    pad_menu.focus = NULL;
+    pad_menu.count = -1L;
+    if (how == PICK_ONE && ps5_menu_offer_radial(menu))
+        pad_ctx = PS5_PAD_CTX_CONTEXT_MENU; /* chosen on the radial */
+    else if (how != PICK_NONE)
+        pad_menu.focus = ps5_menu_first_on(menu, curpage);
+    ps5_pad_hook_push(pad_ctx);
+    ps5_menu_draw_focus(win, menu, &pad_menu, curpage, selectors);
 #endif
 
     while (!dismiss) {
@@ -1625,22 +1602,25 @@ menu_get_selections(WINDOW *win, nhmenu *menu, int how)
             num_selected = -1;
             dismiss = TRUE;
         }
+#ifdef PS5_CONTROLLER
+        if (curletter == KEY_F(1)) { /* the pad: one menu operation */
+            dismiss = ps5_menu_op(win, menu, how, &pad_menu, &curpage,
+                                  selectors, &num_selected);
+            continue;
+        }
+        if (curletter == '\033' && pad_menu.count >= 0L) {
+            /* Circle while setting a count: leave the count, not the menu */
+            pad_menu.count = -1L;
+            curses_count_window(NULL);
+            touchwin(win);
+            ps5_menu_draw_focus(win, menu, &pad_menu, curpage, selectors);
+            continue;
+        }
+#endif
 
         if (curletter == '\033') {
             curletter = curses_convert_keys(curletter);
         }
-
-#ifdef PS5_CONTROLLER
-        if (ps5_menu_key(win, menu, how, curletter, &cursor, &curpage,
-                         &num_selected, &dismiss)) {
-            if (num_selected == -1) {
-                activemenu = NULL;
-                ps5_end_menu(ps5_outer_dialog);
-                return -1;
-            }
-            continue;
-        }
-#endif
 
         switch (how) {
         case PICK_NONE:
@@ -1707,17 +1687,13 @@ menu_get_selections(WINDOW *win, nhmenu *menu, int how)
             if (num_selected == -1) {
                 activemenu = NULL;
 #ifdef PS5_CONTROLLER
-                ps5_end_menu(ps5_outer_dialog);
+                ps5_pad_hook_pop(pad_ctx);
 #endif
                 return -1;
             }
 #ifdef PS5_CONTROLLER
-            /* a page change redrew the menu */
-            if (!dismiss && how != PICK_NONE) {
-                if (!cursor || cursor->page_num != curpage)
-                    cursor = ps5_page_item(menu, curpage, FALSE);
-                ps5_draw_cursor(win, menu, cursor);
-            }
+            if (!dismiss) /* a page turned by a key: the focus follows */
+                ps5_menu_draw_focus(win, menu, &pad_menu, curpage, selectors);
 #endif
         }
 
@@ -1776,7 +1752,9 @@ menu_get_selections(WINDOW *win, nhmenu *menu, int how)
 
     activemenu = NULL;
 #ifdef PS5_CONTROLLER
-    ps5_end_menu(ps5_outer_dialog);
+    if (pad_menu.count >= 0L)
+        curses_count_window(NULL);
+    ps5_pad_hook_pop(pad_ctx);
 #endif
     return num_selected;
 }
@@ -1910,507 +1888,245 @@ menu_max_height(void)
 }
 
 #ifdef PS5_CONTROLLER
+/* PS5: the DualSense's menu focus, written to GnollHack's menu rules
+   (DEVEL/gamepad_controls.md, "Menus, Dialogs and Text Windows") with
+   Amphitere's MenuFragment for first/last row and a count on a row:
+   up/down move the focus, left/right page, L1/R1 jump between section
+   headings, L2/R2 go to the first or last row, Cross selects (pick one) or
+   toggles (pick any) and held sets a count, Square is OK, Triangle all or
+   none.  The bindings are in sys/ps5/pad/padbindings.txt. */
 
-/* The DualSense buttons, as sys/ps5/ps5main.c sends them. */
-#define PS5_CROSS KEY_F(1)
-#define PS5_SQUARE KEY_F(2)
-#define PS5_TRIANGLE KEY_F(3)
-#define PS5_OPTIONS KEY_F(4)
-#define PS5_L1 KEY_F(7)
-#define PS5_R1 KEY_F(8)
-#define PS5_L2 KEY_F(9)
-#define PS5_R2 KEY_F(10)
+static boolean
+ps5_menu_selectable(const nhmenu_item *item)
+{
+    return item->identifier.a_void != NULL;
+}
 
-/* Show the menu's count, as typed digits would be, or take it away. */
+static boolean
+ps5_menu_heading(const nhmenu_item *item)
+{
+    return !ps5_menu_selectable(item) && item->str && *item->str;
+}
+
+static nhmenu_item *
+ps5_menu_first_on(nhmenu *menu, int page)
+{
+    nhmenu_item *item;
+
+    for (item = menu->entries; item; item = item->next_item)
+        if (ps5_menu_selectable(item) && (!page || item->page_num == page))
+            return item;
+    return NULL;
+}
+
+static nhmenu_item *
+ps5_menu_last(nhmenu *menu)
+{
+    nhmenu_item *item, *last = NULL;
+
+    for (item = menu->entries; item; item = item->next_item)
+        if (ps5_menu_selectable(item))
+            last = item;
+    return last;
+}
+
+/* The next (dir > 0) or previous selectable row, or NULL at the end. */
+static nhmenu_item *
+ps5_menu_step(nhmenu_item *item, int dir)
+{
+    do
+        item = dir > 0 ? item->next_item : item->prev_item;
+    while (item && !ps5_menu_selectable(item));
+    return item;
+}
+
+/* The heading of the section holding item, or NULL before any heading. */
+static nhmenu_item *
+ps5_menu_section_of(nhmenu_item *item)
+{
+    for (; item; item = item->prev_item)
+        if (ps5_menu_heading(item))
+            return item;
+    return NULL;
+}
+
+/* The first selectable row of the next (dir > 0) or previous section. */
+static nhmenu_item *
+ps5_menu_section(nhmenu *menu, nhmenu_item *focus, int dir)
+{
+    nhmenu_item *heading = ps5_menu_section_of(focus), *item;
+
+    if (dir > 0) {
+        for (item = focus->next_item; item; item = item->next_item)
+            if (ps5_menu_heading(item))
+                return ps5_menu_step(item, 1);
+        return NULL;
+    }
+    if (!heading)
+        return NULL;
+    heading = ps5_menu_section_of(heading->prev_item);
+    return heading ? ps5_menu_step(heading, 1) : ps5_menu_first_on(menu, 0);
+}
+
+/* Show the page holding the focus, the focus row reversed. */
 static void
-ps5_show_count(WINDOW *win)
+ps5_menu_draw_focus(WINDOW *win, nhmenu *menu, struct ps5_menu_state *st,
+                    int curpage, char *selectors)
+{
+    if (st->focus && st->focus->page_num != curpage)
+        st->focus = ps5_menu_first_on(menu, curpage);
+    menu_display_page(win, menu, curpage, selectors, (char *) 0);
+    if (st->focus) {
+        mvwchgat(win, st->focus->line_num + 1, 1, menu->width, A_REVERSE, 0,
+                 NULL);
+        wrefresh(win);
+    }
+}
+
+static void
+ps5_menu_show_count(WINDOW *win, struct ps5_menu_state *st)
 {
     char buf[QBUFSZ];
 
-    if (ps5_count > 0L) {
-        Sprintf(buf, "Count: %ld", ps5_count);
-        curses_count_window(buf);
-    } else {
-        curses_count_window(NULL);
-        touchwin(win);
-        wrefresh(win);
-    }
+    Sprintf(buf, "Count: %ld", st->count);
+    curses_count_window(buf);
+    touchwin(win);
 }
 
-/* Select an entry, with the count if one is set ("drop 3 of the 12
-   arrows"), and clear the count for the next. */
-static void
-ps5_select_counted(WINDOW *win, nhmenu_item *item, menu_op op, int page)
-{
-    if (ps5_count > 0L) {
-        menu_select_deselect(win, item, SELECT, page);
-        item->count = ps5_count;
-        ps5_count = 0L;
-        ps5_show_count(win);
-    } else {
-        menu_select_deselect(win, item, op, page);
-    }
-}
-
-/* The first (or last) selectable entry on a menu page, if any. */
-static nhmenu_item *
-ps5_page_item(nhmenu *menu, int page, boolean last)
-{
-    nhmenu_item *item, *found = NULL;
-
-    for (item = menu->entries; item; item = item->next_item)
-        if (item->page_num == page && item->identifier.a_void != NULL) {
-            found = item;
-            if (!last)
-                break;
-        }
-    return found;
-}
-
-/* Highlight the cursor's entry: a reverse-video bar across the menu. */
-static void
-ps5_draw_cursor(WINDOW *win, nhmenu *menu, nhmenu_item *cursor)
-{
-    int line;
-
-    if (!cursor)
-        return;
-    for (line = 0; line < max(cursor->num_lines, 1); line++)
-        mvwchgat(win, cursor->line_num + 1 + line, 1, menu->width, A_REVERSE,
-                 0, NULL);
-    wrefresh(win);
-}
-
-/* Move the cursor to the next (dir 1) or previous (dir -1) selectable
-   entry, turning the page when it runs off one. */
-static nhmenu_item *
-ps5_step_cursor(nhmenu *menu, nhmenu_item *cursor, int dir)
-{
-    nhmenu_item *item = cursor;
-
-    while (item) {
-        item = dir > 0 ? item->next_item : item->prev_item;
-        if (item && item->identifier.a_void != NULL)
-            return item;
-    }
-    return cursor; /* stay at the first or last entry */
-}
-
-/* Controller keys in a menu; returns TRUE when it handled the key. */
+/* One menu operation from the pad; TRUE when it ends the menu. */
 static boolean
-ps5_menu_key(WINDOW *win, nhmenu *menu, int how, int key,
-             nhmenu_item **cursor, int *curpage, int *num_selected,
-             boolean *dismiss)
+ps5_menu_op(WINDOW *win, nhmenu *menu, int how, struct ps5_menu_state *st,
+            int *curpage, char *selectors, int *num_selected)
 {
-    int page = *curpage;
-    nhmenu_item *next;
+    enum ps5_pad_menu_op op = ps5_pad_hook_menu_op_take();
+    nhmenu_item *to = NULL;
+    boolean dismiss = FALSE;
 
-    if (how == PICK_NONE) {
-        /* text to read: the buttons page through it and close it */
-        switch (key) {
-        case PS5_CROSS:
-        case PS5_TRIANGLE:
-            *num_selected = 0;
-            *dismiss = TRUE;
-            return TRUE;
-        case PS5_L1:
-        case KEY_UP:
-            page--;
+    switch (op) {
+    case PS5_PAD_MENU_FOCUS_UP:
+    case PS5_PAD_MENU_FOCUS_DOWN: {
+        int dir = (op == PS5_PAD_MENU_FOCUS_DOWN) ? 1 : -1;
+
+        if (st->count >= 0L) { /* setting a count: up more, down less */
+            st->count = max(1L, st->count - dir);
+            ps5_menu_show_count(win, st);
             break;
-        case PS5_R1:
-        case KEY_DOWN:
-            page++;
+        }
+        if (st->focus)
+            to = ps5_menu_step(st->focus, dir);
+        else if ((dir > 0) ? *curpage < menu->num_pages : *curpage > 1)
+            *curpage += dir; /* text: scroll by pages */
+        break;
+    }
+    case PS5_PAD_MENU_PAGE_PREV:
+        if (*curpage > 1) {
+            --*curpage;
+            to = ps5_menu_first_on(menu, *curpage);
+        }
+        break;
+    case PS5_PAD_MENU_PAGE_NEXT:
+        if (*curpage < menu->num_pages) {
+            ++*curpage;
+            to = ps5_menu_first_on(menu, *curpage);
+        }
+        break;
+    case PS5_PAD_MENU_SECTION_PREV:
+    case PS5_PAD_MENU_SECTION_NEXT:
+        if (st->focus)
+            to = ps5_menu_section(menu, st->focus,
+                                  op == PS5_PAD_MENU_SECTION_NEXT ? 1 : -1);
+        break;
+    case PS5_PAD_MENU_FIRST:
+        to = ps5_menu_first_on(menu, 0);
+        if (!st->focus)
+            *curpage = 1;
+        break;
+    case PS5_PAD_MENU_LAST:
+        to = ps5_menu_last(menu);
+        if (!st->focus)
+            *curpage = menu->num_pages;
+        break;
+    case PS5_PAD_MENU_COUNT:
+        if (st->focus && how != PICK_NONE) {
+            st->count = (st->focus->count > 0) ? st->focus->count : 1L;
+            ps5_menu_show_count(win, st);
+        }
+        break;
+    case PS5_PAD_MENU_SELECT:
+    case PS5_PAD_MENU_TOGGLE:
+    case PS5_PAD_MENU_OK:
+        if (how == PICK_ANY && op == PS5_PAD_MENU_OK && st->count < 0L) {
+            dismiss = TRUE; /* accept the selection */
             break;
-        default:
-            return FALSE;
         }
-        if (page >= 1 && page <= menu->num_pages) {
-            *curpage = page;
-            menu_display_page(win, menu, page, (char *) 0, (char *) 0);
-        }
-        return TRUE;
-    }
-
-    switch (key) {
-    case KEY_UP:
-    case KEY_DOWN: {
-        int dir = (key == KEY_DOWN) ? 1 : -1;
-
-        next = *cursor ? ps5_step_cursor(menu, *cursor, dir) : NULL;
-        if (next == *cursor)
-            next = NULL; /* already at the first or last entry */
-        if (next && next->page_num == page) {
-            *cursor = next;
-        } else if (page + dir >= 1 && page + dir <= menu->num_pages) {
-            /* nothing more to select on this page: turn the page, so a
-               list that is mostly text (#?) can still be read through;
-               the cursor lands on the page's first (or last) entry, or
-               nowhere when the page has none */
-            *curpage = page + dir;
-            *cursor = ps5_page_item(menu, *curpage, dir < 0);
-        }
-        menu_display_page(win, menu, *curpage, (char *) 0, (char *) 0);
-        ps5_draw_cursor(win, menu, *cursor);
-        return TRUE;
-    }
-    case PS5_L1:
-    case KEY_LEFT:
-    case PS5_R1:
-    case KEY_RIGHT:
-        page += (key == PS5_L1 || key == KEY_LEFT) ? -1 : 1;
-        if (page >= 1 && page <= menu->num_pages) {
-            *curpage = page;
-            *cursor = ps5_page_item(menu, page, FALSE);
-            menu_display_page(win, menu, page, (char *) 0, (char *) 0);
-            ps5_draw_cursor(win, menu, *cursor);
-        }
-        return TRUE;
-    case PS5_L2:
-    case PS5_R2:
-        /* fewer, more: a count for the next entry selected; held, these
-           repeat (sys/ps5/ps5main.c) */
-        if (key == PS5_R2)
-            ps5_count++;
-        else if (ps5_count > 0L)
-            ps5_count--;
-        ps5_show_count(win);
-        return TRUE;
-    case PS5_CROSS:
-    case PS5_SQUARE:
-        if (!*cursor)
-            return TRUE;
+        if (!st->focus || how == PICK_NONE)
+            break;
         if (how == PICK_ONE) {
             menu_clear_selections(menu);
-            ps5_select_counted(win, *cursor, SELECT, page);
+            menu_select_deselect(win, st->focus, SELECT, *curpage);
+            if (st->count > 0L)
+                st->focus->count = (int) st->count;
             *num_selected = 1;
-            *dismiss = TRUE;
-            return TRUE;
+            dismiss = TRUE;
+        } else if (st->count >= 0L) {
+            menu_select_deselect(win, st->focus, SELECT, *curpage);
+            st->focus->count = (int) st->count;
+        } else {
+            menu_select_deselect(win, st->focus, INVERT, *curpage);
         }
-        /* PICK_ANY: toggle this entry and move on, as with a checklist */
-        ps5_select_counted(win, *cursor, INVERT, page);
-        if (key == PS5_CROSS) {
-            next = ps5_step_cursor(menu, *cursor, 1);
-            if (next->page_num != page) {
-                *curpage = next->page_num;
-                menu_display_page(win, menu, *curpage, (char *) 0,
-                                  (char *) 0);
-            }
-            *cursor = next;
+        if (st->count >= 0L) {
+            st->count = -1L;
+            curses_count_window(NULL);
+            touchwin(win);
         }
-        ps5_draw_cursor(win, menu, *cursor);
-        return TRUE;
-    case PS5_TRIANGLE:
-        /* done: accept what is selected (PICK_ONE: the highlighted entry) */
-        if (how == PICK_ONE && *cursor) {
-            menu_clear_selections(menu);
-            ps5_select_counted(win, *cursor, SELECT, page);
-            *num_selected = 1;
+        break;
+    case PS5_PAD_MENU_ALL_NONE:
+        if (how == PICK_ANY) {
+            nhmenu_item *item;
+            boolean all = TRUE;
+
+            for (item = menu->entries; item; item = item->next_item)
+                if (ps5_menu_selectable(item) && !item->selected)
+                    all = FALSE;
+            (void) menu_operation(win, menu, all ? DESELECT : SELECT, 0);
         }
-        *dismiss = TRUE;
-        return TRUE;
+        break;
     default:
-        /* any other function key is a controller button with no meaning
-           here; ignore it rather than let it select or dismiss */
-        return key >= KEY_F(1) && key <= KEY_F(15);
+        break;
     }
+    if (to) {
+        st->focus = to;
+        *curpage = to->page_num;
+    }
+    if (!dismiss)
+        ps5_menu_draw_focus(win, menu, st, *curpage, selectors);
+    return dismiss;
 }
 
-/* The keys of the controller's keyboard: what NetHack's text prompts need
-   (names, engravings, wishes), thirteen to a row. */
-static const char *const ps5_keys[] = {
-    "abcdefghijklm", "nopqrstuvwxyz", "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ",
-    "0123456789-'.", ",!?:;()/\"#&+*",
-};
-#define PS5_KEY_ROWS ((int) SIZE(ps5_keys))
-#define PS5_KEY_COLS 13
-
-/* A line of text typed on a keyboard drawn on screen, for when the
-   system's own cannot open: the d-pad picks a key, Cross types it, Square
-   deletes, Triangle is a space, Options finishes and Circle cancels.  The
-   answer is as getlin()'s: "\033" when cancelled. */
-static void
-ps5_keyboard_dialog(const char *prompt, char *answer, int size)
-{
-    WINDOW *win;
-    char text[BUFSZ];
-    int maxlen = min(size, BUFSZ) - 1, len = 0, row = 0, col = 0;
-    int width = PS5_KEY_COLS * 4 + 2, fieldw = width - 4;
-    int lines = curses_num_lines(prompt, width - 2);
-    int height = lines + 10, outer = ps5_curses_dialog;
-    int key, r, c, i, done = 0; /* 1 finished, -1 cancelled */
-    char *line;
-
-    text[0] = '\0';
-    ps5_curses_dialog = PS5_DIALOG_KEYBOARD;
-    win = curses_create_window(TEXT_WIN, width, height, CENTER);
-    curses_set_wid_colors(TEXT_WIN, win);
-    for (i = 0; i < lines; i++) {
-        line = curses_break_str(prompt, width - 2, i + 1);
-        mvwaddstr(win, i + 1, 2, line);
-        free(line);
-    }
-    curs_set(0);
-    while (!done) {
-        /* the end of the text, if it is longer than the field */
-        const char *shown = text + max(0, len - (fieldw - 1));
-
-        mvwprintw(win, lines + 2, 2, "%s_%*s", shown,
-                  fieldw - 1 - (int) strlen(shown), "");
-        for (r = 0; r < PS5_KEY_ROWS; r++)
-            for (c = 0; c < PS5_KEY_COLS; c++) {
-                boolean here = (r == row && c == col);
-
-                if (here)
-                    curses_toggle_color_attr(win, HIGHLIGHT_COLOR, A_REVERSE,
-                                             ON);
-                mvwprintw(win, lines + 4 + r, 2 + c * 4, " %c ",
-                          ps5_keys[r][c]);
-                if (here)
-                    curses_toggle_color_attr(win, HIGHLIGHT_COLOR, A_REVERSE,
-                                             OFF);
-            }
-        wrefresh(win);
-
-        key = curses_getch();
-        switch (key) {
-        case ERR:
-            iflags.term_gone = 1;
-            done = -1;
-            break;
-        case KEY_UP: case KEY_A1: case KEY_A3:
-            row = (row + PS5_KEY_ROWS - 1) % PS5_KEY_ROWS;
-            break;
-        case KEY_DOWN: case KEY_C1: case KEY_C3:
-            row = (row + 1) % PS5_KEY_ROWS;
-            break;
-        default:
-            break;
-        }
-        switch (key) {
-        case KEY_LEFT: case KEY_A1: case KEY_C1:
-            col = (col + PS5_KEY_COLS - 1) % PS5_KEY_COLS;
-            break;
-        case KEY_RIGHT: case KEY_A3: case KEY_C3:
-            col = (col + 1) % PS5_KEY_COLS;
-            break;
-        case PS5_CROSS:
-        case PS5_TRIANGLE:
-            if (len < maxlen) {
-                text[len++] = key == PS5_CROSS ? ps5_keys[row][col] : ' ';
-                text[len] = '\0';
-            }
-            break;
-        case PS5_SQUARE:
-        case KEY_BACKSPACE:
-        case '\b':
-        case '\177':
-            if (len > 0)
-                text[--len] = '\0';
-            break;
-        case PS5_OPTIONS:
-        case '\n':
-        case '\r':
-            done = 1;
-            break;
-        case '\033':
-            done = -1;
-            break;
-        default:
-            /* a key typed on a keyboard, if one is there */
-            if (key >= ' ' && key < '\177' && len < maxlen) {
-                text[len++] = (char) key;
-                text[len] = '\0';
-            }
-            break;
-        }
-    }
-    curses_destroy_win(win);
-    ps5_curses_dialog = outer;
-    if (done < 0)
-        Strcpy(answer, "\033");
-    else
-        Strcpy(answer, text);
-}
-
-/* A menu is closing: drop a count it did not use, and give the hints back
-   to whatever opened it. */
-static void
-ps5_end_menu(int outer_dialog)
-{
-    if (ps5_count > 0L) {
-        ps5_count = 0L;
-        curses_count_window(NULL);
-    }
-    ps5_curses_dialog = outer_dialog;
-}
-
-/* A prompt whose answer can be picked from a list, "What do you want to
-   eat? [fg or ?*]" or "Cast which spell? [a-c *?]": the last [...] holds
-   a '?' or '*'. */
+/* The #herecmdmenu menu as a radial: offered every pick-one menu, taken
+   only when src/cmd.c marked it (ps5_pad_context_radial_next) and it fits
+   eight slices on one page. */
 static boolean
-ps5_offers_list(const char *prompt)
+ps5_menu_offer_radial(nhmenu *menu)
 {
-    const char *open = strrchr(prompt, '['), *close, *c;
+    const char *labels[8];
+    char keys[8];
+    nhmenu_item *item;
+    int n = 0;
 
-    if (!open || !(close = strchr(open, ']')))
-        return FALSE;
-    for (c = open + 1; c < close; c++)
-        if (*c == '?' || *c == '*')
-            return TRUE;
-    return FALSE;
-}
-
-/* Single-letter prompts that read well as a row of buttons. */
-static boolean
-ps5_buttons_fit(const char *choices)
-{
-    int count = 0;
-    const char *c;
-
-    for (c = choices; *c && *c != '\033'; c++, count++)
-        if (!isalpha((uchar) *c))
-            return FALSE; /* counts ('#') and the like: use the text prompt */
-    return count >= 2 && count <= 6;
-}
-
-/* A button's label, from the prompt where it says: "Destroy [y], Recover
-   [r], or Cancel [n]?" names each answer, as "Which ring-finger, Right or
-   Left?" does by initial; otherwise Yes, No, All, Quit, or the letter. */
-static const char *
-ps5_button_label(const char *prompt, char choice)
-{
-    static char label[QBUFSZ];
-    char tag[4] = { '[', choice, ']', '\0' };
-    const char *p, *word;
-    int len;
-
-    /* "Word [x]" */
-    if ((p = strstr(prompt, tag)) != 0 && p > prompt + 1 && p[-1] == ' ') {
-        for (word = p - 1; word > prompt && isalpha((uchar) word[-1]); word--)
+    for (item = menu->entries; item; item = item->next_item) {
+        if (!ps5_menu_selectable(item))
             continue;
-        len = (int) (p - 1 - word);
-        if (len > 0 && len < QBUFSZ) {
-            (void) strncpy(label, word, len);
-            label[len] = '\0';
-            return label;
+        if (n < 8) {
+            labels[n] = item->str ? item->str : "";
+            keys[n] = item->accelerator;
         }
+        n++;
     }
-    switch (choice) {
-    case 'y': return "Yes";
-    case 'n': return "No";
-    case 'a': return "All";
-    case 'q': return "Quit";
-    }
-    /* a capitalized word in the prompt starting with the letter */
-    for (p = prompt; *p; p++)
-        if ((p == prompt || !isalpha((uchar) p[-1]))
-            && *p == (char) toupper((uchar) choice)) {
-            for (len = 0; isalpha((uchar) p[len]) && len < QBUFSZ - 1; len++)
-                label[len] = p[len];
-            label[len] = '\0';
-            if (len > 1)
-                return label;
-        }
-    label[0] = (char) toupper((uchar) choice);
-    label[1] = '\0';
-    return label;
+    if (menu->num_pages > 1)
+        n = 99;
+    return ps5_pad_hook_menu(labels, keys, n) ? TRUE : FALSE;
 }
-
-/* A centered dialog: the prompt over a row of buttons, the default one
-   highlighted.  Left and right choose, Cross confirms, Circle (Escape)
-   answers as the text prompt does; a keyboard's letters still work. */
-static int
-ps5_button_dialog(const char *prompt, const char *choices, char def)
-{
-    WINDOW *win;
-    int count = 0, sel = 0, i, x, width, height, lines, buttons_w = 0;
-    int answer = -1, key, outer = ps5_curses_dialog;
-    int maxwidth = min(term_cols - 6, 70);
-    char *line, labels[6][QBUFSZ];
-
-    while (choices[count] && choices[count] != '\033' && count < 6)
-        count++;
-    for (i = 0; i < count; i++) {
-        Strcpy(labels[i], ps5_button_label(prompt, choices[i]));
-        buttons_w += (int) strlen(labels[i]) + 4;
-        if (choices[i] == def)
-            sel = i;
-    }
-    /* on a console an old game in progress was usually closed from the
-       home screen: offer to recover it first (getlock's default, Cancel,
-       ends the session) */
-    if (strstr(prompt, "Recover [r]"))
-        for (i = 0; i < count; i++)
-            if (choices[i] == 'r')
-                sel = i;
-    width = max(min((int) strlen(prompt), maxwidth), buttons_w) + 2;
-    lines = curses_num_lines(prompt, width - 2);
-    height = lines + 3;
-
-    ps5_curses_dialog = PS5_DIALOG_BUTTONS;
-    win = curses_create_window(TEXT_WIN, width, height, CENTER);
-    curses_set_wid_colors(TEXT_WIN, win);
-    for (i = 0; i < lines; i++) {
-        line = curses_break_str(prompt, width - 2, i + 1);
-        mvwaddstr(win, i + 1, 2, line);
-        free(line);
-    }
-    while (answer == -1) {
-        x = 2 + (width - buttons_w) / 2;
-        for (i = 0; i < count; i++) {
-            const char *label = labels[i];
-
-            if (i == sel)
-                curses_toggle_color_attr(win, HIGHLIGHT_COLOR, A_REVERSE, ON);
-            mvwprintw(win, lines + 2, x, "  %s  ", label);
-            if (i == sel)
-                curses_toggle_color_attr(win, HIGHLIGHT_COLOR, A_REVERSE,
-                                         OFF);
-            x += (int) strlen(label) + 4;
-        }
-        wrefresh(win);
-
-        /* as the menus read keys: the window's own wgetch() would not
-           return the function keys the controller sends */
-        key = curses_getch();
-        switch (key) {
-        case ERR:
-            iflags.term_gone = 1;
-            answer = def;
-            break;
-        case KEY_LEFT:
-            sel = (sel + count - 1) % count;
-            break;
-        case KEY_RIGHT:
-            sel = (sel + 1) % count;
-            break;
-        case PS5_CROSS:
-            answer = choices[sel];
-            break;
-        case '\033':
-            /* as the text prompt: q is preferred over n, then the default */
-            answer = def;
-            for (i = 0; choices[i]; i++)
-                if (choices[i] == 'q')
-                    answer = 'q';
-                else if (choices[i] == 'n' && answer != 'q')
-                    answer = 'n';
-            break;
-        case '\n':
-        case '\r':
-            answer = def ? def : choices[sel];
-            break;
-        default:
-            if (key > 0 && key < 256 && strchr(choices, key))
-                answer = key;
-            break;
-        }
-    }
-    curses_destroy_win(win);
-    ps5_curses_dialog = outer;
-    return answer;
-}
-
 #endif /* PS5_CONTROLLER */
 
 /*cursdial.c*/

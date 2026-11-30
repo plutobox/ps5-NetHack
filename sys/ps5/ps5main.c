@@ -34,6 +34,12 @@ extern SDL_Surface *pdc_font; /* PDCurses uses this if set before initscr */
 
 #define DEFAULT_HACKDIR "/data/NetHack"
 
+#ifdef PS5_CONTROLLER
+/* The native title's DualSense is sys/ps5/pad (pad.h): bindings by screen,
+ * L1/R1 layers and radials, after Polypiled, GnollHack and Amphitere. */
+#include "pad.h"
+#else
+/* The payload: each DualSense button sends one key. */
 /* DualSense button indices from SDL's PS5 joystick driver. */
 enum {
     B_CROSS = 0, B_CIRCLE, B_SQUARE, B_TRIANGLE, B_TOUCHPAD, B_SHARE,
@@ -42,40 +48,8 @@ enum {
 };
 
 /* What each button sends, as an SDL keycode: printable characters go to
- * PDCurses as text, everything else (Return, Escape, arrows, function keys)
- * as key presses. */
-#ifdef PS5_CONTROLLER
-/* The native title: the d-pad is the arrow keys and every other button a
- * function key, so NetHack's curses code (win/curses, PS5_CONTROLLER) can
- * give each its meaning for what is on screen: a highlight bar in menus,
- * buttons in prompts, commands on the map.  Circle is Escape. */
-static const SDL_Keycode button_map[B_COUNT] = {
-    [B_CROSS] = SDLK_F1,    /* confirm, select; on the map: actions here */
-    [B_CIRCLE] = SDLK_ESCAPE, /* cancel, back */
-    [B_SQUARE] = SDLK_F2,   /* actions here; in menus: toggle */
-    [B_TRIANGLE] = SDLK_F3, /* inventory; in menus: done */
-    [B_OPTIONS] = SDLK_F4,  /* command menu */
-    [B_SHARE] = SDLK_F5,    /* Create: never arrives, the console keeps it for captures */
-    [B_TOUCHPAD] = SDLK_F6, /* look here */
-    [B_L1] = SDLK_F7,       /* go up; in menus: previous page */
-    [B_R1] = SDLK_F8,       /* go down; in menus: next page */
-    [B_L2] = SDLK_F9,       /* search */
-    [B_R2] = SDLK_F10,      /* rest */
-    [B_L3] = SDLK_F11,      /* look at something */
-    [B_R3] = SDLK_F12,      /* help */
-    [B_UP] = SDLK_UP,
-    [B_DOWN] = SDLK_DOWN,
-    [B_LEFT] = SDLK_LEFT,
-    [B_RIGHT] = SDLK_RIGHT,
-};
-/* The left stick: the arrows, and the keypad's corners for diagonals. */
-static const SDL_Keycode stick_keys[3][3] = {
-    /* dy=-1      dy=0         dy=1 */
-    { SDLK_KP_7, SDLK_LEFT, SDLK_KP_1 },  /* dx=-1 */
-    { SDLK_UP, 0, SDLK_DOWN },            /* dx=0 */
-    { SDLK_KP_9, SDLK_RIGHT, SDLK_KP_3 }, /* dx=1 */
-};
-#else
+ * PDCurses as text, everything else (Return, Escape, arrows) as key
+ * presses. */
 static const SDL_Keycode button_map[B_COUNT] = {
     [B_CROSS] = SDLK_RETURN,  /* confirm / continue --More-- */
     [B_CIRCLE] = SDLK_ESCAPE, /* cancel */
@@ -101,11 +75,11 @@ static const SDL_Keycode stick_keys[3][3] = {
     { 'k', 0, 'j' },   /* dx=0 */
     { 'u', 'l', 'n' }, /* dx=1 */
 };
-#endif
 
 #define STICK_DEADZONE 16000
 #define REPEAT_DELAY_MS 350
 #define REPEAT_RATE_MS 110
+#endif
 
 /* Timing (debug builds, PS5_SCREENSHOT): per frame, the upload and the
  * swap; per key, how long from NetHack taking it to the screen showing the
@@ -134,12 +108,8 @@ static void note_pad_read(void)
     last_pad_read = now;
 }
 
-static SDL_mutex *rep_lock;
-static SDL_Keycode rep_key;     /* key currently auto-repeating, or 0 */
-static Uint32 rep_next;         /* SDL_GetTicks() of next repeat */
-static int stick_x, stick_y;
-static SDL_Keycode stick_key;
-
+/* Keys for PDCurses: the payload's buttons, and the debug build's script. */
+#if !defined(PS5_CONTROLLER) || defined(PS5_SCREENSHOT)
 static void push_key(SDL_Keycode sym)
 {
     SDL_Event e;
@@ -160,17 +130,102 @@ static void push_key(SDL_Keycode sym)
         SDL_PushEvent(&e);
     }
 }
-
-#ifdef PS5_CONTROLLER
-/* What the controller is driving (win/curses/cursmisc.c); the values are
-   PS5_DIALOG_ and PS5_CONTEXT_ in win/curses/cursdial.h. */
-int ps5_curses_context(void);
-#define CONTEXT_MENU 1      /* a menu, pick any */
-#define CONTEXT_PICK 8      /* a menu, pick one */
 #endif
 
-/* Held, these repeat: walking, scrolling through menus, and in menus
- * (only: on the map they search and rest) L2 and R2 setting a count. */
+#ifdef PS5_CONTROLLER
+/* The pad's repeats and settles run from PDCurses' own polling
+ * (SDL_PollEvent is wrapped at link time): only after the controller's
+ * pending events have been read, so a released button is never taken for a
+ * held one.  A timer thread would repeat whenever a slow frame kept the
+ * release unread, and a single press on the d-pad moved twice. */
+static void refresh_hints(void);
+
+#ifdef PS5_SCREENSHOT
+static void save_screenshot(void);
+#endif
+int __real_SDL_PollEvent(SDL_Event *e);
+int __wrap_SDL_PollEvent(SDL_Event *e)
+{
+    note_pad_read();
+    if (__real_SDL_PollEvent(e)) {
+        if (e->type == SDL_KEYDOWN || e->type == SDL_TEXTINPUT) {
+            if (!perf_key) { /* NetHack takes a key */
+                perf_key = SDL_GetPerformanceCounter();
+                perf_presents = 0;
+                perf_upload = perf_swap = 0;
+                perf_upload_px = 0;
+            }
+        }
+        return 1;
+    }
+    ps5_pad_poll(SDL_GetTicks()); /* may send keys: repeats, settles */
+    if (__real_SDL_PollEvent(e))
+        return 1;
+    /* waiting for a key: show the frame drawn since, and the hints */
+    refresh_hints();
+#ifdef PS5_SCREENSHOT
+    if (!perf_key)
+        save_screenshot();
+#endif
+    /* Waiting with nothing to do: the last key is done.  One line for it:
+     * the whole time, the frames shown, and the upload and swap in them. */
+    if (perf_key) {
+        Uint64 now = SDL_GetPerformanceCounter();
+
+        if (PERF_LOG)
+            printf("perf: key done in %.1f ms: %d frames, upload %.1f ms of "
+                   "%ld px, swap %.1f ms\n", perf_ms(now - perf_key),
+                   perf_presents, perf_ms(perf_upload), perf_upload_px,
+                   perf_ms(perf_swap));
+        perf_key = 0;
+        if (last_pad_read) /* the line's own write is not a gap */
+            last_pad_read += SDL_GetPerformanceCounter() - now;
+    }
+    return 0;
+}
+
+/* PDCurses waits for a key in naps of 50 ms (getch), and animations nap
+ * too.  The pad is read only when SDL pumps events, so a press and release
+ * inside one nap would never be seen: nap in steps of 4 ms that read it,
+ * and wake as soon as there is a key.  The frame drawn so far is shown
+ * first. */
+void __real_PDC_napms(int ms);
+void __wrap_PDC_napms(int ms)
+{
+    Uint32 end = SDL_GetTicks() + (ms > 0 ? (Uint32) ms : 0);
+
+    refresh_hints();
+    for (;;) {
+        Uint32 now;
+
+        note_pad_read();
+        SDL_PumpEvents();
+        ps5_pad_poll(SDL_GetTicks());
+        if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0)
+            break;
+        now = SDL_GetTicks();
+        if (SDL_TICKS_PASSED(now, end))
+            break;
+        SDL_Delay(end - now < 4 ? end - now : 4);
+    }
+    __real_PDC_napms(0); /* PDCurses's own: blinking, and its update */
+}
+
+/* Every joystick event is the pad's (sys/ps5/pad); the rest go on to
+ * PDCurses. */
+static int SDLCALL input_filter(void *unused, SDL_Event *e)
+{
+    (void) unused;
+    return ps5_pad_handle_event(e) ? 0 : 1;
+}
+#else
+static SDL_mutex *rep_lock;
+static SDL_Keycode rep_key;     /* key currently auto-repeating, or 0 */
+static Uint32 rep_next;         /* SDL_GetTicks() of next repeat */
+static int stick_x, stick_y;
+static SDL_Keycode stick_key;
+
+/* Held, these repeat: walking. */
 static int is_movement(SDL_Keycode k)
 {
     switch (k) {
@@ -179,13 +234,6 @@ static int is_movement(SDL_Keycode k)
     case SDLK_UP: case SDLK_DOWN: case SDLK_LEFT: case SDLK_RIGHT:
     case SDLK_KP_7: case SDLK_KP_9: case SDLK_KP_1: case SDLK_KP_3:
         return 1;
-#ifdef PS5_CONTROLLER
-    case SDLK_F9: case SDLK_F10: {
-        int context = ps5_curses_context();
-
-        return context == CONTEXT_MENU || context == CONTEXT_PICK;
-    }
-#endif
     default:
         return 0;
     }
@@ -233,84 +281,6 @@ static int repeat_due(void)
     return sent;
 }
 
-#ifdef PS5_CONTROLLER
-/* The native title repeats from PDCurses' own polling (SDL_PollEvent is
- * wrapped at link time): only after the controller's pending events have
- * been read, so a released button is never taken for a held one.  A timer
- * thread would repeat whenever a slow frame kept the release unread, and a
- * single press on the d-pad moved twice. */
-static void refresh_hints(void);
-
-#ifdef PS5_SCREENSHOT
-static void save_screenshot(void);
-#endif
-int __real_SDL_PollEvent(SDL_Event *e);
-int __wrap_SDL_PollEvent(SDL_Event *e)
-{
-    note_pad_read();
-    if (__real_SDL_PollEvent(e)) {
-        if (e->type == SDL_KEYDOWN || e->type == SDL_TEXTINPUT) {
-            if (!perf_key) { /* NetHack takes a key */
-                perf_key = SDL_GetPerformanceCounter();
-                perf_presents = 0;
-                perf_upload = perf_swap = 0;
-                perf_upload_px = 0;
-            }
-        }
-        return 1;
-    }
-    if (repeat_due())
-        return __real_SDL_PollEvent(e);
-    /* waiting for a key: show the frame drawn since, and the hints */
-    refresh_hints();
-#ifdef PS5_SCREENSHOT
-    if (!perf_key)
-        save_screenshot();
-#endif
-    /* Waiting with nothing to do: the last key is done.  One line for it:
-     * the whole time, the frames shown, and the upload and swap in them. */
-    if (perf_key) {
-        Uint64 now = SDL_GetPerformanceCounter();
-
-        if (PERF_LOG)
-            printf("perf: key done in %.1f ms: %d frames, upload %.1f ms of "
-                   "%ld px, swap %.1f ms\n", perf_ms(now - perf_key),
-                   perf_presents, perf_ms(perf_upload), perf_upload_px,
-                   perf_ms(perf_swap));
-        perf_key = 0;
-        if (last_pad_read) /* the line's own write is not a gap */
-            last_pad_read += SDL_GetPerformanceCounter() - now;
-    }
-    return 0;
-}
-
-/* PDCurses waits for a key in naps of 50 ms (getch), and animations nap
- * too.  The pad is read only when SDL pumps events, so a press and release
- * inside one nap would never be seen: nap in steps of 4 ms that read it,
- * and wake as soon as there is a key.  The frame drawn so far is shown
- * first. */
-void __real_PDC_napms(int ms);
-void __wrap_PDC_napms(int ms)
-{
-    Uint32 end = SDL_GetTicks() + (ms > 0 ? (Uint32) ms : 0);
-
-    refresh_hints();
-    for (;;) {
-        Uint32 now;
-
-        note_pad_read();
-        SDL_PumpEvents();
-        repeat_due();
-        if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_KEYDOWN, SDL_TEXTINPUT) > 0)
-            break;
-        now = SDL_GetTicks();
-        if (SDL_TICKS_PASSED(now, end))
-            break;
-        SDL_Delay(end - now < 4 ? end - now : 4);
-    }
-    __real_PDC_napms(0); /* PDCurses's own: blinking, and its update */
-}
-#else
 /* Timer thread for the payload. */
 static Uint32 repeat_tick(Uint32 interval, void *unused)
 {
@@ -318,7 +288,7 @@ static Uint32 repeat_tick(Uint32 interval, void *unused)
     repeat_due();
     return interval;
 }
-#endif
+
 
 static SDL_Keycode stick_direction(int x, int y)
 {
@@ -379,6 +349,7 @@ static int SDLCALL input_filter(void *unused, SDL_Event *e)
         return 1;
     }
 }
+#endif /* PS5_CONTROLLER */
 
 static void ensure_file(const char *name)
 {
@@ -809,87 +780,7 @@ static void upload_rect(const SDL_Rect *r)
 #define HINT_BAR_HEIGHT 56
 
 static SDL_Surface *hint_font; /* its own copy: PDCurses recolours its font */
-static int hint_top, hint_context = -1;
-
-struct hint {
-    unsigned char icon; /* a CP437 glyph, or 0 for the text label alone */
-    SDL_Color colour;
-    const char *button, *action;
-};
-
-/* The DualSense's symbols in CP437, in their PlayStation colours. */
-#define CROSS 'X', { 120, 160, 255, 255 }
-#define CIRCLE 0x09, { 255, 110, 110, 255 }
-#define SQUARE 0xFE, { 240, 130, 210, 255 }
-#define TRIANGLE 0x1E, { 70, 220, 180, 255 }
-#define OTHER(glyph) glyph, { 200, 200, 210, 255 }
-#define END_HINTS { 0, { 0, 0, 0, 0 }, NULL, NULL }
-
-/* One set for each context ps5_curses_context() reports. */
-static const struct hint map_hints[] = {
-    { CROSS, NULL, "Actions" },     { TRIANGLE, NULL, "Inventory" },
-    { OTHER(0xF0), NULL, "Commands" }, { OTHER(0), "L1 R1", "Stairs" },
-    { OTHER(0), "L2", "Search" },  { OTHER(0), "R2", "Rest" },
-    { OTHER(0x16), NULL, "Look here" }, { OTHER(0), "L3", "Look at" },
-    { OTHER(0), "R3", "Help" },    END_HINTS
-};
-static const struct hint menu_hints[] = { /* pick any number */
-    { OTHER(0x12), NULL, "Move" }, { CROSS, NULL, "Select" },
-    { SQUARE, NULL, "Toggle" },    { TRIANGLE, NULL, "Done" },
-    { OTHER(0), "L2 R2", "Count" }, { OTHER(0), "L1 R1", "Page" },
-    { CIRCLE, NULL, "Back" },      END_HINTS
-};
-static const struct hint button_hints[] = {
-    { OTHER(0x1D), NULL, "Choose" }, { CROSS, NULL, "Confirm" },
-    { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint position_hints[] = {
-    { OTHER(0x12), NULL, "Move cursor" }, { CROSS, NULL, "Select" },
-    { TRIANGLE, NULL, "Yourself" }, { OTHER(0), "L1 R1", "Things" },
-    { OTHER(0), "L2 R2", "Monsters" }, { OTHER(0), "R3", "Help" },
-    { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint prompt_hints[] = {
-    { CROSS, NULL, "Confirm" }, { TRIANGLE, NULL, "List" },
-    { SQUARE, NULL, "All" },    { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint direction_hints[] = {
-    { OTHER(0x12), NULL, "Direction" }, { CROSS, NULL, "Here" },
-    { OTHER(0), "L1 R1", "Up / Down" }, { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint more_hints[] = {
-    { CROSS, NULL, "Continue" }, { CIRCLE, NULL, "Skip messages" }, END_HINTS
-};
-static const struct hint text_hints[] = {
-    { OTHER(0x12), NULL, "Page" }, { CROSS, NULL, "Close" }, END_HINTS
-};
-static const struct hint pick_hints[] = { /* pick one */
-    { OTHER(0x12), NULL, "Move" }, { CROSS, NULL, "Select" },
-    { OTHER(0), "L2 R2", "Count" }, { OTHER(0), "L1 R1", "Page" },
-    { CIRCLE, NULL, "Back" }, END_HINTS
-};
-static const struct hint list_hints[] = {
-    { CROSS, NULL, "Choose" }, { SQUARE, NULL, "Everything" },
-    { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint keyboard_hints[] = {
-    { OTHER(0x12), NULL, "Choose key" }, { CROSS, NULL, "Type" },
-    { SQUARE, NULL, "Delete" }, { TRIANGLE, NULL, "Space" },
-    { OTHER(0xF0), NULL, "Done" }, { CIRCLE, NULL, "Cancel" }, END_HINTS
-};
-static const struct hint *const hint_sets[] = {
-    map_hints,       /* 0 the map */
-    menu_hints,      /* 1 a menu, pick any */
-    button_hints,    /* 2 a row of buttons */
-    position_hints,  /* 3 picking a spot */
-    prompt_hints,    /* 4 another prompt */
-    direction_hints, /* 5 a direction */
-    more_hints,      /* 6 >> */
-    text_hints,      /* 7 text to read */
-    pick_hints,      /* 8 a menu, pick one */
-    list_hints,      /* 9 a prompt with a list to pick from */
-    keyboard_hints,  /* 10 the keyboard drawn in-game */
-};
+static int hint_top;
 
 static const SDL_Color hint_background = { 14, 16, 26, 255 };
 static const SDL_Color hint_text = { 215, 215, 225, 255 };
@@ -911,48 +802,6 @@ static int hint_string(int x, int y, const char *s, SDL_Color colour)
     while (*s)
         x = hint_glyph(x, y, (unsigned char) *s++, colour);
     return x;
-}
-
-static int hint_width(const struct hint *h)
-{
-    int glyphs = (int) strlen(h->action) + 1;
-
-    glyphs += h->icon ? 1 : 0;
-    glyphs += h->button ? (int) strlen(h->button) + (h->icon ? 1 : 0) : 0;
-    return glyphs * 16;
-}
-
-/* The bar for what is on screen, centred, with a rule above it. */
-static void draw_hints(int context)
-{
-    const struct hint *set =
-        hint_sets[context >= 0 && context < (int) SDL_arraysize(hint_sets)
-                      ? context : 0];
-    const struct hint *h;
-    SDL_Rect bar = { 0, hint_top, screen->w, screen->h - hint_top };
-    SDL_Rect rule = { 0, hint_top, screen->w, 2 };
-    int gap = 48, count = 0, total = 0, x, y = hint_top + (bar.h - 32) / 2 + 1;
-
-    SDL_FillRect(screen, &bar, SDL_MapRGB(screen->format, hint_background.r,
-                                          hint_background.g,
-                                          hint_background.b));
-    SDL_FillRect(screen, &rule, SDL_MapRGB(screen->format, 50, 56, 84));
-    for (h = set; h->action; h++, count++)
-        total += hint_width(h);
-    /* closer together if a long bar would not fit, keeping a margin */
-    if (count > 1 && total + gap * (count - 1) > screen->w - 64)
-        gap = SDL_max(16, (screen->w - 64 - total) / (count - 1));
-    total += gap * (count - 1);
-    x = (screen->w - total) / 2;
-    for (h = set; h->action; h++) {
-        if (h != set)
-            x += gap;
-        if (h->icon)
-            x = hint_glyph(x, y, h->icon, h->colour) + (h->button ? 16 : 0);
-        if (h->button)
-            x = hint_string(x, y, h->button, h->colour);
-        x = hint_string(x + 16, y, h->action, hint_text);
-    }
 }
 
 #ifdef PS5_SCREENSHOT
@@ -1019,17 +868,6 @@ static void present(void)
 {
     frame_pending = 0;
     last_present = SDL_GetTicks();
-    int context = ps5_curses_context();
-
-    if (hint_font && context != hint_context) {
-        SDL_Rect bar;
-
-        hint_context = context;
-        draw_hints(context);
-        bar.x = 0, bar.y = hint_top, bar.w = screen->w;
-        bar.h = screen->h - hint_top;
-        upload_rect(&bar);
-    }
     {
         Uint64 t0 = SDL_GetPerformanceCounter(), t1;
 
@@ -1052,7 +890,7 @@ static void present(void)
 /* The game waits: show what it drew, and the hints for what is asking now. */
 static void refresh_hints(void)
 {
-    if (frame_pending || (hint_font && ps5_curses_context() != hint_context))
+    if (frame_pending)
         present();
 }
 
@@ -1336,7 +1174,6 @@ static void farewell(int status)
     hint_string((screen->w - (int) strlen(advice) * 16) / 2, y + 64, advice,
                 dim);
     upload_rect(&all);
-    hint_context = ps5_curses_context(); /* no hint bar over the message */
     present();
 }
 
@@ -1405,7 +1242,7 @@ int main(int argc, char **argv)
     }
     pdc_font = scaled_font(2);
     hint_font = scaled_font(2);
-    rep_lock = SDL_CreateMutex();
+    ps5_pad_init();
     SDL_SetEventFilter(input_filter, NULL);
     for (i = 0; i < SDL_NumJoysticks(); i++)
         SDL_JoystickOpen(i);

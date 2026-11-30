@@ -8,11 +8,11 @@ OPTIONS=menucolors,statushilites:10
 OPTIONS=perm_invent,msg_window:reversed
 OPTIONS=!mail,!splash_screen
 OPTIONS=symset:DECgraphics
-# Controller-friendly: '#' opens a menu of commands, no tutorial question,
-# and ^Q (the native title's Cross and Square on the map) shows the actions
-# for where you stand.
-OPTIONS=extmenu,!tutorial
-BIND=^Q:herecmdmenu
+# No tutorial question.  !extmenu: the native title's controller sends a
+# command without a key as '#', its name and Return (sys/ps5/pad), which
+# the extended-command menu would not take; Options opens the controller's
+# own command pages instead.
+OPTIONS=!extmenu,!tutorial
 # "What do you want to eat?" and the like open a menu of the likely items
 # straight away, rather than asking for an inventory letter.
 OPTIONS=force_invmenu

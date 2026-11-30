@@ -39,14 +39,16 @@ SDLINC := -isystem $(PS5_SDL2_PREFIX)/include/SDL2 -D_THREAD_SAFE
 # title from the home screen is recovered in-game next time (SELF_RECOVER: a
 # title cannot run the recover program); IDLECHECKPOINT keeps what it
 # recovers up to date, saving the state whenever the game has waited ten
-# seconds for a command.  PS5_CONTROLLER gives the curses interface a
-# highlight bar in menus and button prompts (win/curses).
+# seconds for a command.  PS5_CONTROLLER wires the DualSense module,
+# sys/ps5/pad, into the curses interface (thin hooks in win/curses and
+# src/cmd.c; pad/pad_hooks.h).
 NHDEFS := -DNOTTYGRAPHICS -DCURSES_GRAPHICS -DDEFAULT_WINDOW_SYS=\"curses\" \
           -DPDCURSES -DNOMAIL -DNOSUSPEND -DNOSHELL -DNOPANICTRACE \
           -DHACKDIR=\"/app0\" -DVAR_PLAYGROUND=\"/download0/nethack\" \
           -DNO_FILE_LINKS -DLOCKDIR=\"/download0/nethack\" -DZLIB_COMP \
           -DSELF_RECOVER -DIDLECHECKPOINT -DPS5_CONTROLLER
-NHINC := -I$(OUT)/gen -I$(NH)/include -I$(LUA) -I$(PDC) \
+PAD := $(PS5DIR)/pad
+NHINC := -I$(OUT)/gen -I$(NH)/include -I$(LUA) -I$(PDC) -I$(PAD) \
          -isystem $(PS5_PACBREW_PREFIX)/include
 
 NHSRC_SRC := allmain alloc apply artifact attrib ball bones botl calendar \
@@ -75,11 +77,16 @@ PDCSRC := addch addchstr addstr attr beep bkgd border clear color debug delch \
   kernel keyname mouse move outopts overlay pad panel printw refresh scanw \
   scr_dump scroll slk termattr terminfo touch util window
 PDCSDLSRC := pdcclip pdcdisp pdcgetsc pdckbd pdcscrn pdcsetsc pdcutil
+# The pad module: pure files (host-tested, `make -C pad test`), the SDL
+# glue and the NetHack-facing file.
+PADPURE := pad_bindings pad_stick pad_chord pad_context pad_slots pad_dispatch
 
 OBJS := $(addprefix $(OUT)/nh/,$(addsuffix .o,$(NHSRC_SRC) $(NHSRC_SHARE) \
           $(NHSRC_UNIX) $(NHSRC_CURS))) \
         $(addprefix $(OUT)/lua/,$(addsuffix .o,$(LUASRC))) \
         $(addprefix $(OUT)/pdc/,$(addsuffix .o,$(PDCSRC) $(PDCSDLSRC))) \
+        $(addprefix $(OUT)/pad/,$(addsuffix .o,$(PADPURE))) \
+        $(OUT)/pad/pad.o $(OUT)/pad/pad_nethack.o \
         $(OUT)/ps5main.o
 
 all: nethack-native.objs
@@ -119,10 +126,25 @@ $(OUT)/pdc/%.o: $(PDC)/sdl2/%.c
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -w -I$(PDC) -I$(PDC)/sdl2 -I$(PDC)/common $(SDLINC) -c -o $@ $<
 
+$(PAD)/pad_default_bindings.h: $(PAD)/padbindings.txt
+	$(MAKE) -C $(PAD) pad_default_bindings.h
+
+$(OUT)/pad/%.o: $(PAD)/%.c $(wildcard $(PAD)/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -std=c99 -Wall -Wextra -c -o $@ $<
+
+$(OUT)/pad/pad.o: $(PAD)/pad.c $(PAD)/pad_default_bindings.h $(wildcard $(PAD)/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -Wall -DPS5_CONTROLLER $(EXTRA) $(SDLINC) -c -o $@ $<
+
+$(OUT)/pad/pad_nethack.o: $(PAD)/pad_nethack.c $(OUT)/gen/date.h $(wildcard $(PAD)/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) $(NHDEFS) $(NHINC) -c -o $@ $<
+
 $(OUT)/ps5main.o: $(PS5DIR)/ps5main.c
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -Wall -DSDL_MAIN_HANDLED -DPS5_CONTROLLER $(EXTRA) \
-	    -I$(PDC)/common $(SDLINC) \
+	    -I$(PDC)/common -I$(PAD) $(SDLINC) \
 	    -isystem $(PS5_OPENGL_PREFIX)/include -c -o $@ $<
 
 clean:

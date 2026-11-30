@@ -51,10 +51,10 @@ struct ps5_pad_out {
 };
 
 int ps5_pad_dispatch_dir(unsigned held_dpad);
-char ps5_pad_dispatch_dir_key(int dir, int number_pad);
+char ps5_pad_dispatch_dir_key(int dir, int numpad);
 void ps5_pad_dispatch(const struct ps5_pad_action *a,
                       enum ps5_pad_context ctx, int move_dir, int full_push,
                       int run_held, int aim_dir, ps5_pad_resolve_fn resolve,
-                      int number_pad, struct ps5_pad_out *out);
+                      int numpad, struct ps5_pad_out *out);
 
 #endif /* PS5_PAD_DISPATCH_H */

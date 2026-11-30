@@ -25,14 +25,14 @@ int ps5_pad_dispatch_dir(unsigned held_dpad)
     return dx < 0 ? 6 : dx > 0 ? 2 : -1;
 }
 
-char ps5_pad_dispatch_dir_key(int dir, int number_pad)
+char ps5_pad_dispatch_dir_key(int dir, int numpad)
 {
     static const char vi[8] = { 'k', 'u', 'l', 'n', 'j', 'b', 'h', 'y' };
     static const char pad[8] = { '8', '9', '6', '3', '2', '1', '4', '7' };
 
     if (dir < 0 || dir > 7)
         return 0;
-    return number_pad ? pad[dir] : vi[dir];
+    return numpad ? pad[dir] : vi[dir];
 }
 
 static void add_key(struct ps5_pad_out *out, char c)
@@ -87,20 +87,20 @@ static enum ps5_pad_menu_op menu_op_named(const char *name)
 static void dispatch_pad(const char *name, enum ps5_pad_context ctx,
                          int move_dir, int full_push, int run_held,
                          int aim_dir, ps5_pad_resolve_fn resolve,
-                         int number_pad, struct ps5_pad_out *out)
+                         int numpad, struct ps5_pad_out *out)
 {
     if (strcmp(name, "move") == 0) {
-        char key = ps5_pad_dispatch_dir_key(move_dir, number_pad);
+        char key = ps5_pad_dispatch_dir_key(move_dir, numpad);
 
         if (!key)
             return;
-        if (ctx == PS5_PAD_CTX_POSITION && full_push && !number_pad)
+        if (ctx == PS5_PAD_CTX_POSITION && full_push && !numpad)
             key = (char) toupper((unsigned char) key);
         if (ctx == PS5_PAD_CTX_MAP && run_held)
             add_command(out, "run", resolve);
         add_key(out, key);
     } else if (strcmp(name, "here") == 0) {
-        char key = ps5_pad_dispatch_dir_key(aim_dir, number_pad);
+        char key = ps5_pad_dispatch_dir_key(aim_dir, numpad);
 
         if (key) {
             add_command(out, "therecmdmenu", resolve);
@@ -119,7 +119,7 @@ static void dispatch_pad(const char *name, enum ps5_pad_context ctx,
 void ps5_pad_dispatch(const struct ps5_pad_action *a,
                       enum ps5_pad_context ctx, int move_dir, int full_push,
                       int run_held, int aim_dir, ps5_pad_resolve_fn resolve,
-                      int number_pad, struct ps5_pad_out *out)
+                      int numpad, struct ps5_pad_out *out)
 {
     const char *k;
 
@@ -134,7 +134,7 @@ void ps5_pad_dispatch(const struct ps5_pad_action *a,
         break;
     case PS5_PAD_ACT_PAD:
         dispatch_pad(a->arg, ctx, move_dir, full_push, run_held, aim_dir,
-                     resolve, number_pad, out);
+                     resolve, numpad, out);
         break;
     }
 }

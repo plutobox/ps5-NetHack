@@ -133,6 +133,11 @@ staticfn boolean mousebtn_has_lookat(void);
 staticfn int there_cmd_menu_common(winid, coordxy, coordxy, int, int *);
 staticfn void act_on_act(int, coordxy, coordxy);
 staticfn char there_cmd_menu(coordxy, coordxy, int);
+#ifdef PS5_CONTROLLER
+/* sys/ps5/pad/pad_hooks.h: the pad's context button (#herecmdmenu) */
+extern int ps5_pad_here_trim, ps5_pad_context_radial_next;
+static boolean ps5_pad_trim_menu; /* this menu: the square's own only */
+#endif
 staticfn char here_cmd_menu(void);
 
 staticfn char readchar_core(coordxy *, coordxy *, int *);
@@ -4532,6 +4537,11 @@ there_cmd_menu_self(winid win, coordxy x, coordxy y, int *act UNUSED)
     }
 
 
+#ifdef PS5_CONTROLLER
+    /* PS5: the pad's context button lists only what is special about
+       the square; these have their own buttons (sys/ps5/pad) */
+    if (!ps5_pad_trim_menu) {
+#endif
     if (gi.invent) {
         mcmd_addmenu(win, MCMD_INVENTORY, "Inventory"), ++K;
         mcmd_addmenu(win, MCMD_DROP, "Drop items"), ++K;
@@ -4546,6 +4556,9 @@ there_cmd_menu_self(winid win, coordxy x, coordxy y, int *act UNUSED)
 
     if (num_spells() > 0)
         mcmd_addmenu(win, MCMD_CAST_SPELL, "Cast a spell"), ++K;
+#ifdef PS5_CONTROLLER
+    }
+#endif
 
     if ((ttmp = t_at(x, y)) != 0 && ttmp->tseen) {
         if (ttmp->ttyp != VIBRATING_SQUARE)
@@ -4922,6 +4935,11 @@ there_cmd_menu(coordxy x, coordxy y, int mod)
     coordxy dx = x - u.ux, dy = y - u.uy;
     int act = MCMD_NOTHING;
 
+#ifdef PS5_CONTROLLER
+    /* PS5: set when the pad sent this command from its context button */
+    ps5_pad_trim_menu = ps5_pad_here_trim;
+    ps5_pad_here_trim = 0;
+#endif
     win = create_nhwindow(NHW_MENU);
     start_menu(win, MENU_BEHAVE_STANDARD);
 
@@ -4933,6 +4951,14 @@ there_cmd_menu(coordxy x, coordxy y, int mod)
         K += there_cmd_menu_far(win, x, y, mod);
     K += there_cmd_menu_common(win, x, y, mod, &act);
 
+#ifdef PS5_CONTROLLER
+    if (!K && ps5_pad_trim_menu) { /* nothing special here: do nothing */
+        ps5_pad_trim_menu = FALSE;
+        destroy_nhwindow(win);
+        return '\0';
+    }
+    ps5_pad_trim_menu = FALSE;
+#endif
     if (!K) {
         /* no menu options, try to move */
         if (next2u(x, y) && test_move(u.ux, u.uy, dx, dy, TEST_MOVE)) {
@@ -4953,6 +4979,9 @@ there_cmd_menu(coordxy x, coordxy y, int mod)
         return '\0';
     } else {
         end_menu(win, "What do you want to do?");
+#ifdef PS5_CONTROLLER
+        ps5_pad_context_radial_next = 1; /* this menu may be a radial */
+#endif
         npick = select_menu(win, PICK_ONE, &picks);
         ch = '\033';
     }

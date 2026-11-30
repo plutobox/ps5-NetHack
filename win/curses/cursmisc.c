@@ -9,9 +9,6 @@
 #include "cursmisc.h"
 #include "func_tab.h"
 #include "dlb.h"
-#ifdef PS5_CONTROLLER
-#include "cursdial.h"
-#endif
 
 /* Misc. curses interface functions */
 
@@ -44,7 +41,7 @@ curses_getch(void)
         ch = randomkey();
     } else if (iflags.idlecheckpoint
 #ifdef PS5_CONTROLLER
-               /* PS5: prompts and menus read keys here too; checkpoint
+               /* PS5: menus and prompts read keys here too; checkpoint
                   only between commands, when the game state is whole */
                && program_state.input_state == commandInp
 #endif
@@ -843,131 +840,12 @@ curses_convert_attr(int attr)
 
 /* Convert special keys into values that NetHack can understand.
 Currently this is limited to arrow keys, but this may be expanded. */
-#ifdef PS5_CONTROLLER
-/* PS5: sys/ps5/ps5main.c sends the DualSense's buttons as function keys
-   (F1 Cross, F2 Square, F3 Triangle, F4 Options, F5 Create, F6 touchpad,
-   F7 L1, F8 R1, F9 L2, F10 R2, F11 L3, F12 R3; Circle is Escape) and the
-   d-pad and stick as arrow and keypad keys.  Menus and button prompts take
-   them in cursdial.c; here each gets its meaning for what NetHack is
-   asking.  On the map: Cross and Square the actions for where you stand
-   (^Q, bound to #herecmdmenu in the port's .nethackrc), Triangle the
-   inventory, Options the command menu, Create save, the touchpad look
-   here, L1/R1 the stairs, L2 search, R2 rest, L3 look at, R3 help.
-   Returns the key NetHack should see, or -1 to convert the key as usual. */
-static int
-ps5_pad_key(int key)
-{
-    int button = (key >= KEY_F(1) && key <= KEY_F(12)) ? key - KEY_F0 : 0;
-
-    if (ps5_curses_dialog == PS5_DIALOG_MORE) {
-        /* >>: Cross, Square or Triangle continue and Circle (Escape) skips
-           the rest of the turn's messages.  Anything else is ignored, as a
-           direction held to walk must not dismiss a message unread. */
-        if (button >= 1 && button <= 3)
-            return '\n';
-        if (button || key >= KEY_MIN)
-            return key; /* not one of curses_block()'s answers */
-        return -1;
-    }
-    if (!button) {
-        /* the d-pad answers direction prompts as well as moving: curses
-           would otherwise reject arrows outside of command input */
-        if (program_state.input_state != otherInp)
-            return -1;
-        switch (key) {
-        case KEY_LEFT: return iflags.num_pad ? '4' : 'h';
-        case KEY_RIGHT: return iflags.num_pad ? '6' : 'l';
-        case KEY_UP: return iflags.num_pad ? '8' : 'k';
-        case KEY_DOWN: return iflags.num_pad ? '2' : 'j';
-        case KEY_A1: return iflags.num_pad ? '7' : 'y';
-        case KEY_A3: return iflags.num_pad ? '9' : 'u';
-        case KEY_C1: return iflags.num_pad ? '1' : 'b';
-        case KEY_C3: return iflags.num_pad ? '3' : 'n';
-        default: return -1;
-        }
-    }
-    switch (program_state.input_state) {
-    case commandInp: { /* on the map */
-        static const char map_keys[13] = {
-            0, C('q'), C('q'), 'i', '#', 'S', ':', '<', '>', 's', '.', ';',
-            '?'
-        };
-        return map_keys[button];
-    }
-    case getposInp: /* choosing a spot with the cursor */
-        switch (button) {
-        case 1: return '.';  /* Cross: pick this spot */
-        case 2: return ',';  /* Square: pick, without describing it */
-        case 3: return '@';  /* Triangle: back to yourself */
-        case 6: return ':';  /* touchpad: pick, describing it in full */
-        case 7: return 'A';  /* L1/R1: previous/next thing of interest */
-        case 8: return 'a';
-        case 9: return 'M';  /* L2/R2: previous/next monster */
-        case 10: return 'm';
-        case 11: return ';'; /* L3: pick, once */
-        case 12: return '?'; /* R3: help */
-        default: return '\033';
-        }
-    case getdirInp: /* "In what direction?" */
-        switch (button) {
-        case 1: return '.';  /* Cross: here, at yourself */
-        case 7: return '<';  /* L1/R1: up, down */
-        case 8: return '>';
-        default: return '\033';
-        }
-    default:
-        if (ps5_curses_dialog == PS5_DIALOG_LIST) {
-            /* "What do you want to eat? [fg or ?*]": Return would answer
-               "never mind"; the buttons open the lists instead */
-            switch (button) {
-            case 1: /* Cross */
-            case 3: /* Triangle: the likely choices, as a menu */
-                return '?';
-            case 2: return '*'; /* Square: everything */
-            default: return '\033';
-            }
-        }
-        /* another prompt */
-        switch (button) {
-        case 1: return '\n'; /* Cross: confirm */
-        case 2: return '*';  /* Square: everything */
-        case 3: return '?';  /* Triangle: list the choices as a menu */
-        default: return '\033';
-        }
-    }
-}
-
-/* What the controller is driving, for sys/ps5's button hints: one of the
-   PS5_DIALOG_ or PS5_CONTEXT_ values in cursdial.h. */
-int
-ps5_curses_context(void)
-{
-    if (ps5_curses_dialog)
-        return ps5_curses_dialog;
-    switch (program_state.input_state) {
-    case commandInp: return PS5_CONTEXT_MAP;
-    case getposInp: return PS5_CONTEXT_GETPOS;
-    case getdirInp: return PS5_CONTEXT_GETDIR;
-    default: return PS5_CONTEXT_PROMPT;
-    }
-}
-#endif /* PS5_CONTROLLER */
-
 int
 curses_convert_keys(int key)
 {
     boolean reject = (program_state.input_state == otherInp),
             as_is = FALSE, numpad_esc = FALSE;
     int ret = key;
-
-#ifdef PS5_CONTROLLER
-    {
-        int pad = ps5_pad_key(key);
-
-        if (pad > 0)
-            return pad;
-    }
-#endif
 
     if (modifiers_available)
         update_modifiers();
