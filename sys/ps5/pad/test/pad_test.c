@@ -687,6 +687,133 @@ static void test_slots_menu_limit(void)
     CHECK(ps5_pad_slots_menu(labels, "", 0, &rad) == -1);
 }
 
+/* ---- dispatch (Task 7) ---------------------------------------------- */
+
+#include "pad_dispatch.h"
+
+/* The game resolves names through cmd_from_func; here a fixed table, with
+ * herecmdmenu and therecmdmenu unbound as in the port's nethackrc. */
+static int stub_resolve(const char *ecname, char *key)
+{
+    static const struct {
+        const char *name;
+        char key;
+    } keys[] = { { "eat", 'e' }, { "run", 'G' }, { "fire", 'f' } };
+    size_t i;
+
+    for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if (strcmp(keys[i].name, ecname) == 0) {
+            *key = keys[i].key;
+            return 1;
+        }
+    return 0;
+}
+
+static struct ps5_pad_out out;
+
+static void dispatch(const char *kind_arg, enum ps5_pad_context ctx,
+                     int move_dir, int full, int run, int aim, int numpad)
+{
+    struct ps5_pad_action a;
+
+    memset(&a, 0, sizeof a);
+    a.kind = strncmp(kind_arg, "cmd:", 4) == 0   ? PS5_PAD_ACT_CMD
+             : strncmp(kind_arg, "key:", 4) == 0 ? PS5_PAD_ACT_KEY
+                                                 : PS5_PAD_ACT_PAD;
+    snprintf(a.arg, sizeof a.arg, "%s", kind_arg + 4);
+    ps5_pad_dispatch(&a, ctx, move_dir, full, run, aim, stub_resolve, numpad,
+                     &out);
+}
+
+static int keys_are(const char *expected)
+{
+    return out.nkeys == (int) strlen(expected)
+           && memcmp(out.keys, expected, strlen(expected)) == 0;
+}
+
+static void test_dispatch_cmd_resolved(void)
+{
+    dispatch("cmd:eat", PS5_PAD_CTX_MAP, -1, 0, 0, -1, 0);
+    CHECK(keys_are("e"));
+    CHECK(out.menu_op == PS5_PAD_MENU_NONE && !out.open_pages);
+}
+
+static void test_dispatch_cmd_unresolved(void)
+{
+    dispatch("pad:here", PS5_PAD_CTX_MAP, -1, 0, 0, -1, 0);
+    CHECK(keys_are("#herecmdmenu\n"));
+    CHECK(out.here_trim == 1);
+}
+
+static void test_dispatch_there_with_aim(void)
+{
+    dispatch("pad:here", PS5_PAD_CTX_MAP, -1, 0, 0, 2, 0);
+    CHECK(keys_are("#therecmdmenu\nl"));
+    CHECK(out.here_trim == 0);
+}
+
+static void test_dispatch_move_run(void)
+{
+    dispatch("pad:move", PS5_PAD_CTX_MAP, 6, 0, 1, -1, 0);
+    CHECK(keys_are("Gh"));
+    dispatch("pad:move", PS5_PAD_CTX_MAP, 6, 0, 1, -1, 1);
+    CHECK(keys_are("G4"));
+    dispatch("pad:move", PS5_PAD_CTX_MAP, 1, 0, 0, -1, 0);
+    CHECK(keys_are("u"));
+    dispatch("pad:move", PS5_PAD_CTX_MAP, -1, 0, 0, -1, 0);
+    CHECK(keys_are(""));
+}
+
+static void test_dispatch_getpos_jump(void)
+{
+    dispatch("pad:move", PS5_PAD_CTX_POSITION, 0, 1, 0, -1, 0);
+    CHECK(keys_are("K"));
+    dispatch("pad:move", PS5_PAD_CTX_POSITION, 0, 0, 0, -1, 0);
+    CHECK(keys_are("k"));
+    /* the run modifier is the map's only */
+    dispatch("pad:move", PS5_PAD_CTX_DIRECTION, 4, 0, 1, -1, 0);
+    CHECK(keys_are("j"));
+}
+
+static void test_dispatch_diagonal(void)
+{
+    CHECK(ps5_pad_dispatch_dir((1u << PS5_PAD_UP) | (1u << PS5_PAD_RIGHT))
+          == 1);
+    CHECK(ps5_pad_dispatch_dir((1u << PS5_PAD_UP) | (1u << PS5_PAD_DOWN))
+          == -1);
+    CHECK(ps5_pad_dispatch_dir(1u << PS5_PAD_LEFT) == 6);
+    CHECK(ps5_pad_dispatch_dir((1u << PS5_PAD_DOWN) | (1u << PS5_PAD_LEFT))
+          == 5);
+    CHECK(ps5_pad_dispatch_dir(0) == -1);
+}
+
+static void test_dispatch_menu_l1_section(void)
+{
+    const struct ps5_pad_binding *r;
+
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    r = ps5_pad_bindings_find(&b, PS5_PAD_CTX_MENU_ONE, PS5_PAD_LAYER_NONE,
+                              PS5_PAD_L1);
+    CHECK(r != NULL);
+    if (!r)
+        return;
+    ps5_pad_dispatch(&r->action, PS5_PAD_CTX_MENU_ONE, -1, 0, 0, -1,
+                     stub_resolve, 0, &out);
+    CHECK(out.menu_op == PS5_PAD_MENU_SECTION_PREV);
+    CHECK(out.nkeys == 0);
+}
+
+static void test_dispatch_pages_and_keys(void)
+{
+    dispatch("pad:pages", PS5_PAD_CTX_MAP, -1, 0, 0, -1, 0);
+    CHECK(out.open_pages == 1 && out.nkeys == 0);
+    dispatch("key:\033", PS5_PAD_CTX_MORE, -1, 0, 0, -1, 0);
+    CHECK(keys_are("\033"));
+    dispatch("pad:run", PS5_PAD_CTX_MAP, -1, 0, 0, -1, 0);
+    CHECK(out.nkeys == 0 && !out.open_pages);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -738,6 +865,14 @@ static const struct test_case cases[] = {
     CASE(test_slots_question_skips_hash),
     CASE(test_slots_question_too_many),
     CASE(test_slots_menu_limit),
+    CASE(test_dispatch_cmd_resolved),
+    CASE(test_dispatch_cmd_unresolved),
+    CASE(test_dispatch_there_with_aim),
+    CASE(test_dispatch_move_run),
+    CASE(test_dispatch_getpos_jump),
+    CASE(test_dispatch_diagonal),
+    CASE(test_dispatch_menu_l1_section),
+    CASE(test_dispatch_pages_and_keys),
 };
 
 int main(void)
