@@ -520,6 +520,13 @@ static PFNGLMEMORYBARRIERPROC gl_MemoryBarrier;
 static PFNGLUNIFORM2IPROC gl_Uniform2i;
 static PFNGLDELETEPROGRAMPROC gl_DeleteProgram;
 static Uint8 *frame_pixels;     /* the frame, in GPU-visible memory; or NULL */
+/* The pad's hint strip and radials (sys/ps5/pad/pad_draw.c), drawn into
+ * their own RGBA layer that the presenting shader lays over the frame, so
+ * they never touch PDCurses's pixels.  Alpha 0 shows the game. */
+static SDL_Surface *overlay;
+static Uint8 *overlay_pixels;   /* in GPU-visible memory, or NULL */
+static GLuint overlay_texture;  /* the texture presenter's copy */
+static SDL_Rect overlay_shown;  /* what the overlay drew last time */
 /* PDCurses hands over changed rectangles many times in one turn (whenever
  * its list of 200 fills): they are copied at once and shown once, when the
  * game next waits (for a key, or a nap in an animation), or after 50 ms of
@@ -543,8 +550,12 @@ static const char *fragment_source =
     "#version 330 core\n"
     "in vec2 uv;\n"
     "uniform sampler2D surface;\n"
+    "uniform sampler2D overlay;\n"
     "out vec4 colour;\n"
-    "void main() { colour = vec4(texture(surface, uv).rgb, 1.0); }\n";
+    "void main() {\n"
+    "    vec4 o = texture(overlay, uv);\n"
+    "    colour = vec4(mix(texture(surface, uv).rgb, o.rgb, o.a), 1.0);\n"
+    "}\n";
 
 /* The frame read straight from a buffer the CPU writes: no texture upload,
  * which ps5-opengl does on the CPU (25-35 ns a pixel measured here, 20 ms
@@ -558,13 +569,16 @@ static const char *buffer_vertex_source =
 static const char *buffer_fragment_source =
     "#version 430 core\n"
     "layout(std430, binding = 0) readonly buffer Frame { uint pixels[]; };\n"
+    "layout(std430, binding = 1) readonly buffer Overlay { uint over[]; };\n"
     "uniform ivec2 frame_size;\n"
     "out vec4 colour;\n"
     "void main() {\n"
     "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
     "    p.y = frame_size.y - 1 - p.y;\n"
     "    p = clamp(p, ivec2(0), frame_size - 1);\n"
-    "    colour = vec4(unpackUnorm4x8(pixels[p.y * frame_size.x + p.x]).rgb, 1.0);\n"
+    "    int i = p.y * frame_size.x + p.x;\n"
+    "    vec4 o = unpackUnorm4x8(over[i]);\n"
+    "    colour = vec4(mix(unpackUnorm4x8(pixels[i]).rgb, o.rgb, o.a), 1.0);\n"
     "}\n";
 
 static GLuint compile_shader(GLenum type, const char *source)
@@ -590,13 +604,13 @@ static GLuint compile_shader(GLenum type, const char *source)
  * texture presenter set up before stays in use. */
 static int setup_frame_buffer(void)
 {
-    GLuint buffer, vs, fs, buffer_program;
+    GLuint buffer, overlay_buffer, vs, fs, buffer_program;
     GLint linked = 0;
     GLsizeiptr size = (GLsizeiptr) screen->pitch * screen->h;
     const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT
                              | GL_MAP_COHERENT_BIT;
 
-    if (screen->pitch != screen->w * 4)
+    if (screen->pitch != screen->w * 4 || overlay->pitch != screen->pitch)
         return -1;
     if (!GL_LOAD(gl_GenBuffers, "glGenBuffers")
         || !GL_LOAD(gl_BindBuffer, "glBindBuffer")
@@ -628,6 +642,17 @@ static int setup_frame_buffer(void)
         return -1;
     }
     gl_BindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+    gl_GenBuffers(1, &overlay_buffer);
+    gl_BindBuffer(GL_SHADER_STORAGE_BUFFER, overlay_buffer);
+    gl_BufferStorage(GL_SHADER_STORAGE_BUFFER, size, overlay->pixels, flags);
+    overlay_pixels = gl_MapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, size,
+                                       flags);
+    if (!overlay_pixels) {
+        frame_pixels = NULL;
+        gl_DeleteProgram(buffer_program);
+        return -1;
+    }
+    gl_BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, overlay_buffer);
     gl_UseProgram(buffer_program);
     gl_Uniform2i(gl_GetUniformLocation(buffer_program, "frame_size"),
                  screen->w, screen->h);
@@ -699,6 +724,12 @@ static int setup_presenter(void)
     if (!screen)
         return -1;
     SDL_FillRect(screen, NULL, SDL_MapRGB(screen->format, 0, 0, 0));
+    overlay = SDL_CreateRGBSurfaceWithFormat(0, mode.w, mode.h, 32,
+                                             SDL_PIXELFORMAT_ABGR8888);
+    if (!overlay)
+        return -1;
+    SDL_FillRect(overlay, NULL, 0); /* transparent */
+    SDL_SetSurfaceBlendMode(overlay, SDL_BLENDMODE_BLEND);
 
     gl_GenTextures(1, &texture);
     gl_ActiveTexture(GL_TEXTURE0);
@@ -711,6 +742,16 @@ static int setup_presenter(void)
     gl_PixelStorei(GL_UNPACK_ROW_LENGTH, screen->pitch / 4);
     gl_TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, screen->w, screen->h, 0,
                   GL_RGBA, GL_UNSIGNED_BYTE, screen->pixels);
+    gl_GenTextures(1, &overlay_texture);
+    gl_ActiveTexture(GL_TEXTURE1);
+    gl_BindTexture(GL_TEXTURE_2D, overlay_texture);
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gl_TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, overlay->w, overlay->h, 0,
+                  GL_RGBA, GL_UNSIGNED_BYTE, overlay->pixels);
+    gl_ActiveTexture(GL_TEXTURE0);
 
     program = gl_CreateProgram();
     gl_AttachShader(program, compile_shader(GL_VERTEX_SHADER, vertex_source));
@@ -724,6 +765,7 @@ static int setup_presenter(void)
     }
     gl_UseProgram(program);
     gl_Uniform1i(gl_GetUniformLocation(program, "surface"), 0);
+    gl_Uniform1i(gl_GetUniformLocation(program, "overlay"), 1);
     gl_GenVertexArrays(1, &vertex_array);
     gl_BindVertexArray(vertex_array);
     gl_Viewport(0, 0, mode.w, mode.h);
@@ -775,6 +817,35 @@ static void upload_rect(const SDL_Rect *r)
     perf_upload_px += (long) r->w * r->h;
 }
 
+/* Copy rows of the overlay to the GPU: the area drawn now and the one drawn
+ * before (to clear what has gone). */
+static void upload_overlay(const SDL_Rect *now)
+{
+    SDL_Rect r = *now;
+    int y;
+
+    if (!SDL_RectEmpty(&overlay_shown))
+        SDL_UnionRect(&r, &overlay_shown, &r);
+    overlay_shown = *now;
+    if (SDL_RectEmpty(&r))
+        return;
+    if (overlay_pixels) {
+        for (y = r.y; y < r.y + r.h; y++) {
+            size_t offset = (size_t) y * overlay->pitch + (size_t) r.x * 4;
+
+            memcpy(overlay_pixels + offset, (Uint8 *) overlay->pixels + offset,
+                   (size_t) r.w * 4);
+        }
+        return;
+    }
+    gl_ActiveTexture(GL_TEXTURE1);
+    gl_PixelStorei(GL_UNPACK_SKIP_PIXELS, r.x);
+    gl_PixelStorei(GL_UNPACK_SKIP_ROWS, r.y);
+    gl_TexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_RGBA,
+                     GL_UNSIGNED_BYTE, overlay->pixels);
+    gl_ActiveTexture(GL_TEXTURE0);
+}
+
 /* ---- The button hint bar, below PDCurses's lines ----------------------- */
 
 #define HINT_BAR_HEIGHT 56
@@ -819,8 +890,17 @@ static void save_screenshot(void)
     if (!screenshot_pending
         || (saved && !SDL_TICKS_PASSED(SDL_GetTicks(), saved + 1000)))
         return;
-    if (SDL_SaveBMP(screen, "/data/nethack-screen.tmp") == 0)
-        rename("/data/nethack-screen.tmp", "/data/nethack-screen.bmp");
+    {
+        /* what the player sees: the frame with the pad's overlay on it */
+        SDL_Surface *shot = SDL_ConvertSurface(screen, screen->format, 0);
+
+        if (shot) {
+            SDL_BlitSurface(overlay, NULL, shot, NULL);
+            if (SDL_SaveBMP(shot, "/data/nethack-screen.tmp") == 0)
+                rename("/data/nethack-screen.tmp", "/data/nethack-screen.bmp");
+            SDL_FreeSurface(shot);
+        }
+    }
     saved = SDL_GetTicks();
     screenshot_pending = 0;
     last_pad_read = 0; /* the save's own half second is not a gap */
@@ -830,13 +910,15 @@ static void save_screenshot(void)
 #ifdef PS5_SCREENSHOT
 /* Debug builds: once, after a hundred frames, read back what the GPU drew
  * and compare it with the frame, pixel for pixel (the presenting shader
- * must show it upright, unscaled and in its colours). */
+ * must show it upright, unscaled and in its colours), where the overlay is
+ * clear, and with the overlay where it is opaque.  Half-transparent overlay
+ * pixels (a radial's shading) are counted apart, not compared. */
 static void verify_frame(void)
 {
     static int frames;
     PFNGLREADPIXELSPROC read_pixels;
     Uint8 *drawn;
-    long wrong = 0;
+    long wrong = 0, blended = 0;
     int x, y;
 
     if (++frames != 100)
@@ -852,14 +934,24 @@ static void verify_frame(void)
     for (y = 0; y < screen->h; y++) {
         /* OpenGL's rows run from the bottom */
         const Uint8 *a = drawn + (size_t) (screen->h - 1 - y) * screen->w * 4;
-        const Uint8 *b = (const Uint8 *) screen->pixels + (size_t) y * screen->pitch;
+        const Uint8 *f = (const Uint8 *) screen->pixels + (size_t) y * screen->pitch;
+        const Uint8 *o = (const Uint8 *) overlay->pixels + (size_t) y * overlay->pitch;
 
-        for (x = 0; x < screen->w; x++)
+        for (x = 0; x < screen->w; x++) {
+            const Uint8 *b = o[x * 4 + 3] == 255 ? o : f;
+
+            if (o[x * 4 + 3] != 0 && o[x * 4 + 3] != 255) {
+                blended++;
+                continue;
+            }
             wrong += a[x * 4] != b[x * 4] || a[x * 4 + 1] != b[x * 4 + 1]
                      || a[x * 4 + 2] != b[x * 4 + 2];
+        }
     }
-    printf("verify: %ld of %d pixels differ from the frame (%s presenter)\n",
-           wrong, screen->w * screen->h, frame_pixels ? "buffer" : "texture");
+    printf("verify: %ld of %d pixels differ from the frame and overlay, %ld "
+           "half-transparent not compared (%s presenter)\n",
+           wrong, screen->w * screen->h, blended,
+           frame_pixels ? "buffer" : "texture");
     free(drawn);
 }
 #endif
@@ -887,10 +979,19 @@ static void present(void)
 #endif
 }
 
-/* The game waits: show what it drew, and the hints for what is asking now. */
+/* The game waits: show what it drew, and the pad's hints and radial for
+ * what is asking now (drawn only when they change). */
 static void refresh_hints(void)
 {
-    if (frame_pending)
+    int changed = hint_font && overlay && ps5_pad_overlay_dirty();
+
+    if (changed) {
+        SDL_Rect drawn = ps5_pad_draw_overlay(overlay, hint_font, hint_top,
+                                              SDL_GetTicks());
+
+        upload_overlay(&drawn);
+    }
+    if (frame_pending || changed)
         present();
 }
 
@@ -1174,6 +1275,12 @@ static void farewell(int status)
     hint_string((screen->w - (int) strlen(advice) * 16) / 2, y + 64, advice,
                 dim);
     upload_rect(&all);
+    {
+        SDL_Rect none = { 0, 0, 0, 0 };
+
+        SDL_FillRect(overlay, NULL, 0); /* no hints over the message */
+        upload_overlay(&none);
+    }
     present();
 }
 

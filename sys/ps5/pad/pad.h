@@ -36,7 +36,7 @@ void ps5_pad_poll(uint32_t now_ms);
 /* The controller went away: nothing stays held. */
 void ps5_pad_reset(void);
 
-/* What the overlay shows (Task 9 draws it). */
+/* What the overlay shows (pad_draw.c). */
 struct ps5_pad_view {
     enum ps5_pad_context context;
     enum ps5_pad_layer layer;   /* held layer, NONE if none */
@@ -50,5 +50,10 @@ void ps5_pad_view_get(struct ps5_pad_view *v, uint32_t now_ms);
 const struct ps5_pad_bindings *ps5_pad_bindings_get(void);
 /* 1 once if what the overlay shows has changed since the last call. */
 int ps5_pad_overlay_dirty(void);
+/* pad_draw.c: clear the overlay (RGBA, the screen's size) and draw the hint
+ * strip from row `top` down and any radial above it, with the 2x CP437
+ * font; returns the area drawn. */
+SDL_Rect ps5_pad_draw_overlay(SDL_Surface *overlay, SDL_Surface *font,
+                              int top, uint32_t now_ms);
 
 #endif /* PS5_PAD_H */

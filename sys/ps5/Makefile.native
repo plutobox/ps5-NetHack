@@ -86,7 +86,7 @@ OBJS := $(addprefix $(OUT)/nh/,$(addsuffix .o,$(NHSRC_SRC) $(NHSRC_SHARE) \
         $(addprefix $(OUT)/lua/,$(addsuffix .o,$(LUASRC))) \
         $(addprefix $(OUT)/pdc/,$(addsuffix .o,$(PDCSRC) $(PDCSDLSRC))) \
         $(addprefix $(OUT)/pad/,$(addsuffix .o,$(PADPURE))) \
-        $(OUT)/pad/pad.o $(OUT)/pad/pad_nethack.o \
+        $(OUT)/pad/pad.o $(OUT)/pad/pad_draw.o $(OUT)/pad/pad_nethack.o \
         $(OUT)/ps5main.o
 
 all: nethack-native.objs
@@ -134,6 +134,10 @@ $(OUT)/pad/%.o: $(PAD)/%.c $(wildcard $(PAD)/*.h)
 	$(CC) $(BASEFLAGS) -std=c99 -Wall -Wextra -c -o $@ $<
 
 $(OUT)/pad/pad.o: $(PAD)/pad.c $(PAD)/pad_default_bindings.h $(wildcard $(PAD)/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -Wall -DPS5_CONTROLLER $(EXTRA) $(SDLINC) -c -o $@ $<
+
+$(OUT)/pad/pad_draw.o: $(PAD)/pad_draw.c $(wildcard $(PAD)/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -Wall -DPS5_CONTROLLER $(EXTRA) $(SDLINC) -c -o $@ $<
 
