@@ -358,6 +358,178 @@ static void test_rstick_dir(void)
     CHECK(ps5_pad_rstick_dir(-0.7f, -0.7f) == 7);
 }
 
+/* ---- the chord tracker (Task 4) ------------------------------------- */
+
+#include "pad_chord.h"
+
+static struct ps5_pad_chord ch;
+static struct ps5_pad_fire f;
+
+static void chord_fresh(void)
+{
+    ps5_pad_chord_reset(&ch);
+    ps5_pad_chord_set_layers(&ch, 1);
+}
+
+#define FIRED(fire, lay, btn)                                              \
+    ((fire).fired && (fire).layer == (lay) && (fire).button == (btn))
+
+static void test_chord_plain_press_fires(void)
+{
+    chord_fresh();
+    f = ps5_pad_chord_press(&ch, PS5_PAD_SQUARE, PS5_PAD_PRESS_ONCE, 0);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_SQUARE));
+    CHECK(!f.repeat && !f.is_long);
+}
+
+static void test_chord_layer_then_button(void)
+{
+    chord_fresh();
+    f = ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_SQUARE, PS5_PAD_PRESS_ONCE, 10);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_SQUARE));
+}
+
+static void test_chord_layer_tap_fires_nothing(void)
+{
+    uint32_t up[2] = { 100, 600 };
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        chord_fresh();
+        f = ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+        CHECK(!f.fired);
+        f = ps5_pad_chord_release(&ch, PS5_PAD_L1, -1, up[i]);
+        CHECK(!f.fired);
+        CHECK(ch.layer == PS5_PAD_LAYER_NONE);
+        f = ps5_pad_chord_poll(&ch, up[i] + 1000);
+        CHECK(!f.fired);
+    }
+}
+
+static void test_chord_release_aimed(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_L1, 6, 300);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_SQUARE));
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_R1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_R1, 0, 300);
+    CHECK(FIRED(f, PS5_PAD_LAYER_R1, PS5_PAD_TRIANGLE));
+}
+
+static void test_chord_release_after_shortcut(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_SQUARE, PS5_PAD_PRESS_ONCE, 50);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_SQUARE));
+    f = ps5_pad_chord_release(&ch, PS5_PAD_SQUARE, -1, 80);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_L1, 2, 120);
+    CHECK(!f.fired);
+}
+
+static void test_chord_radial_delay(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    CHECK(ps5_pad_chord_radial(&ch, 249) == PS5_PAD_LAYER_NONE);
+    CHECK(ps5_pad_chord_radial(&ch, 250) == PS5_PAD_LAYER_L1);
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_SQUARE, PS5_PAD_PRESS_ONCE, 260);
+    CHECK(ps5_pad_chord_radial(&ch, 300) == PS5_PAD_LAYER_L1);
+}
+
+static void test_chord_layers_disabled(void)
+{
+    ps5_pad_chord_reset(&ch);
+    ps5_pad_chord_set_layers(&ch, 0);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_L1));
+}
+
+static void test_chord_repeat(void)
+{
+    chord_fresh();
+    f = ps5_pad_chord_press(&ch, PS5_PAD_UP, PS5_PAD_PRESS_REPEAT, 0);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_UP) && !f.repeat);
+    CHECK(!ps5_pad_chord_poll(&ch, 399).fired);
+    f = ps5_pad_chord_poll(&ch, 400);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_UP) && f.repeat);
+    CHECK(!ps5_pad_chord_poll(&ch, 489).fired);
+    f = ps5_pad_chord_poll(&ch, 490);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_UP) && f.repeat);
+    (void) ps5_pad_chord_release(&ch, PS5_PAD_UP, -1, 500);
+    CHECK(!ps5_pad_chord_poll(&ch, 2000).fired);
+}
+
+static void test_chord_repeat_keeps_layer(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_UP, PS5_PAD_PRESS_REPEAT, 0);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_UP));
+    f = ps5_pad_chord_release(&ch, PS5_PAD_L1, -1, 100);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_poll(&ch, 400);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_UP) && f.repeat);
+}
+
+static void test_chord_long_press(void)
+{
+    chord_fresh();
+    f = ps5_pad_chord_press(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_LONG, 0);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_CROSS, -1, 300);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_CROSS) && !f.is_long);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_LONG, 1000);
+    CHECK(!f.fired);
+    CHECK(!ps5_pad_chord_poll(&ch, 1499).fired);
+    f = ps5_pad_chord_poll(&ch, 1500);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_CROSS) && f.is_long);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_CROSS, -1, 1600);
+    CHECK(!f.fired);
+}
+
+static void test_chord_latch_swallows_until_release(void)
+{
+    chord_fresh();
+    f = ps5_pad_chord_press(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_REPEAT, 0);
+    CHECK(f.fired);
+    ps5_pad_chord_latch(&ch);
+    CHECK(!ps5_pad_chord_poll(&ch, 2000).fired);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_CROSS, -1, 2100);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_press(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_ONCE, 2200);
+    CHECK(FIRED(f, PS5_PAD_LAYER_NONE, PS5_PAD_CROSS));
+}
+
+static void test_chord_reset_clears_layer(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_UP, PS5_PAD_PRESS_REPEAT, 0);
+    ps5_pad_chord_reset(&ch);
+    CHECK(ch.layer == PS5_PAD_LAYER_NONE);
+    CHECK(!ps5_pad_chord_poll(&ch, 2000).fired);
+    CHECK(!ps5_pad_chord_is_held(&ch, PS5_PAD_UP));
+}
+
+static void test_chord_dir_button_roundtrip(void)
+{
+    int dir;
+
+    for (dir = 0; dir < 8; dir++)
+        CHECK(ps5_pad_button_dir(ps5_pad_dir_button(dir)) == dir);
+    CHECK(ps5_pad_dir_button(0) == PS5_PAD_TRIANGLE);
+    CHECK(ps5_pad_dir_button(4) == PS5_PAD_CROSS);
+    CHECK(ps5_pad_dir_button(6) == PS5_PAD_SQUARE);
+    CHECK(ps5_pad_dir_button(7) == PS5_PAD_UP);
+    CHECK(ps5_pad_button_dir(PS5_PAD_L2) == -1);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -386,6 +558,19 @@ static const struct test_case cases[] = {
     CASE(test_stick_settle_commits_final_octant),
     CASE(test_stick_full_push),
     CASE(test_rstick_dir),
+    CASE(test_chord_plain_press_fires),
+    CASE(test_chord_layer_then_button),
+    CASE(test_chord_layer_tap_fires_nothing),
+    CASE(test_chord_release_aimed),
+    CASE(test_chord_release_after_shortcut),
+    CASE(test_chord_radial_delay),
+    CASE(test_chord_layers_disabled),
+    CASE(test_chord_repeat),
+    CASE(test_chord_repeat_keeps_layer),
+    CASE(test_chord_long_press),
+    CASE(test_chord_latch_swallows_until_release),
+    CASE(test_chord_reset_clears_layer),
+    CASE(test_chord_dir_button_roundtrip),
 };
 
 int main(void)
