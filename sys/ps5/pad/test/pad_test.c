@@ -244,6 +244,120 @@ static void test_bindings_pages_max8(void)
         CHECK(per_page[i] >= 1 && per_page[i] <= 8);
 }
 
+/* ---- the stick normalizer (Task 3) ---------------------------------- */
+
+#include <math.h>
+
+#include "pad_stick.h"
+
+/* A stick position at a compass angle (degrees, 0 north, clockwise) and a
+ * magnitude, in SDL's axes (y down). */
+static float stick_x(double deg, double mag)
+{
+    return (float) (mag * sin(deg * 3.14159265358979323846 / 180.0));
+}
+
+static float stick_y(double deg, double mag)
+{
+    return (float) (-mag * cos(deg * 3.14159265358979323846 / 180.0));
+}
+
+static struct ps5_pad_stick st;
+
+/* Push to (deg, mag) at t and let the first-push settle pass. */
+static void stick_commit(double deg, double mag, uint32_t t)
+{
+    ps5_pad_stick_reset(&st);
+    (void) ps5_pad_stick_update(&st, stick_x(deg, mag), stick_y(deg, mag), t);
+    (void) ps5_pad_stick_poll(&st, t + PS5_PAD_STICK_SETTLE_MS);
+}
+
+static void test_stick_deadzone(void)
+{
+    struct ps5_pad_stick_event e;
+
+    ps5_pad_stick_reset(&st);
+    e = ps5_pad_stick_update(&st, 0.0f, -0.39f, 0);
+    CHECK(!e.changed);
+    e = ps5_pad_stick_poll(&st, 100);
+    CHECK(!e.changed);
+    e = ps5_pad_stick_update(&st, 0.0f, -0.41f, 200);
+    CHECK(!e.changed); /* settling */
+    e = ps5_pad_stick_poll(&st, 250);
+    CHECK(e.changed);
+    CHECK(e.octant == 0);
+}
+
+static void test_stick_exit_hysteresis(void)
+{
+    struct ps5_pad_stick_event e;
+
+    stick_commit(0, 0.5, 0);
+    CHECK(st.octant == 0);
+    e = ps5_pad_stick_update(&st, 0.0f, -0.3f, 100);
+    CHECK(!e.changed);
+    CHECK(st.octant == 0);
+    e = ps5_pad_stick_update(&st, 0.0f, -0.2f, 110);
+    CHECK(e.changed);
+    CHECK(e.octant == -1);
+}
+
+static void test_stick_octant_hysteresis(void)
+{
+    struct ps5_pad_stick_event e;
+
+    stick_commit(90, 0.8, 0); /* east */
+    CHECK(st.octant == 2);
+    /* 5 degrees past the E/NE boundary (67.5): kept by the pi/24 margin */
+    e = ps5_pad_stick_update(&st, stick_x(62.5, 0.8), stick_y(62.5, 0.8), 100);
+    CHECK(!e.changed);
+    CHECK(st.octant == 2);
+    /* 10 degrees past: north-east */
+    e = ps5_pad_stick_update(&st, stick_x(57.5, 0.8), stick_y(57.5, 0.8), 110);
+    CHECK(e.changed);
+    CHECK(e.octant == 1);
+}
+
+static void test_stick_settle_commits_final_octant(void)
+{
+    struct ps5_pad_stick_event e;
+
+    ps5_pad_stick_reset(&st);
+    e = ps5_pad_stick_update(&st, stick_x(0, 0.5), stick_y(0, 0.5), 0);
+    CHECK(!e.changed);
+    e = ps5_pad_stick_update(&st, stick_x(45, 0.5), stick_y(45, 0.5), 20);
+    CHECK(!e.changed);
+    e = ps5_pad_stick_poll(&st, 49);
+    CHECK(!e.changed);
+    e = ps5_pad_stick_poll(&st, 50);
+    CHECK(e.changed);
+    CHECK(e.octant == 1);
+    e = ps5_pad_stick_poll(&st, 60);
+    CHECK(!e.changed);
+}
+
+static void test_stick_full_push(void)
+{
+    struct ps5_pad_stick_event e;
+
+    ps5_pad_stick_reset(&st);
+    (void) ps5_pad_stick_update(&st, 0.0f, -0.95f, 0);
+    e = ps5_pad_stick_poll(&st, 50);
+    CHECK(e.changed && e.full == 1);
+    ps5_pad_stick_reset(&st);
+    (void) ps5_pad_stick_update(&st, 0.0f, -0.6f, 0);
+    e = ps5_pad_stick_poll(&st, 50);
+    CHECK(e.changed && e.full == 0);
+}
+
+static void test_rstick_dir(void)
+{
+    CHECK(ps5_pad_rstick_dir(0.29f, 0.0f) == -1);
+    CHECK(ps5_pad_rstick_dir(1.0f, 0.0f) == 2);
+    CHECK(ps5_pad_rstick_dir(0.0f, 1.0f) == 4);
+    CHECK(ps5_pad_rstick_dir(-0.7f, -0.7f) == 7);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -266,6 +380,12 @@ static const struct test_case cases[] = {
     CASE(test_bindings_cmds_exist),
     CASE(test_bindings_layers_full),
     CASE(test_bindings_pages_max8),
+    CASE(test_stick_deadzone),
+    CASE(test_stick_exit_hysteresis),
+    CASE(test_stick_octant_hysteresis),
+    CASE(test_stick_settle_commits_final_octant),
+    CASE(test_stick_full_push),
+    CASE(test_rstick_dir),
 };
 
 int main(void)
