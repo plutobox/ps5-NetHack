@@ -530,6 +530,61 @@ static void test_chord_dir_button_roundtrip(void)
     CHECK(ps5_pad_button_dir(PS5_PAD_L2) == -1);
 }
 
+/* ---- the context stack (Task 5) ------------------------------------- */
+
+#include "pad_context.h"
+
+static struct ps5_pad_context_stack cs;
+
+static void test_context_from_input(void)
+{
+    memset(&cs, 0, sizeof cs);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND) == PS5_PAD_CTX_MAP);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_GETPOS)
+          == PS5_PAD_CTX_POSITION);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_GETDIR)
+          == PS5_PAD_CTX_DIRECTION);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_OTHER) == PS5_PAD_CTX_PROMPT);
+}
+
+static void test_context_stack_top_wins(void)
+{
+    memset(&cs, 0, sizeof cs);
+    ps5_pad_context_push(&cs, PS5_PAD_CTX_MENU_ONE);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND)
+          == PS5_PAD_CTX_MENU_ONE);
+    ps5_pad_context_push(&cs, PS5_PAD_CTX_QUESTION);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND)
+          == PS5_PAD_CTX_QUESTION);
+    ps5_pad_context_pop(&cs, PS5_PAD_CTX_QUESTION);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND)
+          == PS5_PAD_CTX_MENU_ONE);
+    ps5_pad_context_pop(&cs, PS5_PAD_CTX_MENU_ONE);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND) == PS5_PAD_CTX_MAP);
+}
+
+static void test_context_pop_mismatch(void)
+{
+    memset(&cs, 0, sizeof cs);
+    ps5_pad_context_push(&cs, PS5_PAD_CTX_MENU_ONE);
+    ps5_pad_context_push(&cs, PS5_PAD_CTX_MORE);
+    ps5_pad_context_pop(&cs, PS5_PAD_CTX_MENU_ONE);
+    CHECK(cs.depth == 1);
+    CHECK(ps5_pad_context_current(&cs, PS5_PAD_IN_COMMAND) == PS5_PAD_CTX_MORE);
+    ps5_pad_context_pop(&cs, PS5_PAD_CTX_TEXT); /* absent: no-op */
+    CHECK(cs.depth == 1);
+}
+
+static void test_context_overflow(void)
+{
+    int i;
+
+    memset(&cs, 0, sizeof cs);
+    for (i = 0; i < 17; i++)
+        ps5_pad_context_push(&cs, PS5_PAD_CTX_MENU_ANY);
+    CHECK(cs.depth == 16);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -571,6 +626,10 @@ static const struct test_case cases[] = {
     CASE(test_chord_latch_swallows_until_release),
     CASE(test_chord_reset_clears_layer),
     CASE(test_chord_dir_button_roundtrip),
+    CASE(test_context_from_input),
+    CASE(test_context_stack_top_wins),
+    CASE(test_context_pop_mismatch),
+    CASE(test_context_overflow),
 };
 
 int main(void)
