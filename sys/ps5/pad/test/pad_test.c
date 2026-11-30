@@ -585,6 +585,108 @@ static void test_context_overflow(void)
     CHECK(cs.depth == 16);
 }
 
+/* ---- radial slices (Task 6) ----------------------------------------- */
+
+#include "pad_slots.h"
+
+static struct ps5_pad_radial rad;
+
+static int slots_used(const struct ps5_pad_radial *r)
+{
+    int i, n = 0;
+
+    for (i = 0; i < PS5_PAD_SLOTS; i++)
+        n += r->slots[i].used != 0;
+    return n;
+}
+
+static void test_slots_layer_l1(void)
+{
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    ps5_pad_slots_layer(&b, PS5_PAD_LAYER_L1, &rad);
+    CHECK(strcmp(rad.title, "Items") == 0);
+    CHECK(slots_used(&rad) == 8);
+    CHECK(rad.slots[PS5_PAD_SQUARE].used);
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "Eat") == 0);
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].chord, "L1+Square") == 0);
+    ps5_pad_slots_layer(&b, PS5_PAD_LAYER_R1, &rad);
+    CHECK(strcmp(rad.title, "Fight & Magic") == 0);
+    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].chord, "R1+Circle") == 0);
+}
+
+static void test_slots_page_chord_or_pages_only(void)
+{
+    int page, found_eat = 0, found_open = 0, found_pickup_chord = 0;
+
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    for (page = 0; ps5_pad_slots_page(&b, page, &rad) == 0; page++) {
+        int i;
+
+        for (i = 0; i < PS5_PAD_SLOTS; i++) {
+            if (!rad.slots[i].used)
+                continue;
+            if (strcmp(rad.slots[i].label, "Eat") == 0)
+                found_eat = strcmp(rad.slots[i].chord, "L1+Square") == 0;
+            if (strcmp(rad.slots[i].label, "Open") == 0)
+                found_open = strcmp(rad.slots[i].chord, "pages only") == 0;
+            if (strcmp(rad.slots[i].label, "Fire") == 0)
+                found_pickup_chord = strcmp(rad.slots[i].chord, "R2") == 0;
+        }
+    }
+    CHECK(page == 8);
+    CHECK(found_eat);
+    CHECK(found_open);
+    CHECK(found_pickup_chord); /* an unlayered map binding: the button alone */
+    CHECK(ps5_pad_slots_page(&b, 99, &rad) == -1);
+}
+
+static void test_slots_question_ynq(void)
+{
+    CHECK(ps5_pad_slots_question("ynq", 'n', &rad) == 0);
+    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'y');
+    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Yes") == 0);
+    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'n');
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "No") == 0);
+    CHECK(rad.slots[PS5_PAD_CROSS].key == 'q');
+    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Quit") == 0);
+    CHECK(slots_used(&rad) == 3);
+    CHECK(rad.default_key == 'n');
+}
+
+static void test_slots_question_skips_hash(void)
+{
+    int i;
+
+    CHECK(ps5_pad_slots_question("yn#q\033", 'y', &rad) == 0);
+    CHECK(slots_used(&rad) == 3);
+    for (i = 0; i < PS5_PAD_SLOTS; i++)
+        if (rad.slots[i].used)
+            CHECK(rad.slots[i].key != '#' && rad.slots[i].key != '\033');
+}
+
+static void test_slots_question_too_many(void)
+{
+    CHECK(ps5_pad_slots_question("abcdefghi", 'a', &rad) == -1);
+    CHECK(ps5_pad_slots_question("abcdefgh", 'a', &rad) == 0);
+}
+
+static void test_slots_menu_limit(void)
+{
+    static const char *const labels[9] = { "Go up", "Look", "a", "b", "c",
+                                           "d", "e", "f", "g" };
+
+    CHECK(ps5_pad_slots_menu(labels, "abcdefgh", 8, &rad) == 0);
+    CHECK(slots_used(&rad) == 8);
+    CHECK(rad.slots[PS5_PAD_CROSS].key == 'a');
+    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Go up") == 0);
+    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'b');
+    CHECK(rad.slots[PS5_PAD_LEFT].key == 'h');
+    CHECK(ps5_pad_slots_menu(labels, "abcdefghi", 9, &rad) == -1);
+    CHECK(ps5_pad_slots_menu(labels, "", 0, &rad) == -1);
+}
+
 /* ---- runner --------------------------------------------------------- */
 
 struct test_case {
@@ -630,6 +732,12 @@ static const struct test_case cases[] = {
     CASE(test_context_stack_top_wins),
     CASE(test_context_pop_mismatch),
     CASE(test_context_overflow),
+    CASE(test_slots_layer_l1),
+    CASE(test_slots_page_chord_or_pages_only),
+    CASE(test_slots_question_ynq),
+    CASE(test_slots_question_skips_hash),
+    CASE(test_slots_question_too_many),
+    CASE(test_slots_menu_limit),
 };
 
 int main(void)
