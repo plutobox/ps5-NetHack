@@ -2,7 +2,10 @@
 # the PS5 homebrew catalog, beside the ELF payload that Makefile builds.
 #
 #   make -f Makefile.native            -> nethack-native.objs
-#   bash package-native.sh --build     -> build-ps5/app/dist/<TITLE_ID>.zip
+#   make -f Makefile.native package    -> build-ps5/app/dist/<TITLE_ID>{,.zip}
+#                                         (bash package-native.sh --build)
+#   make -f Makefile.native deploy     -> FTP that folder to the console's
+#                                         /data/homebrew/<TITLE_ID>/
 #
 # It uses ps5-native-app-boilerplate's compiler, ps5-opengl's SDL2 (an OpenGL
 # window, presented by ps5main.c), the boilerplate's PacBrew zlib and
@@ -87,7 +90,7 @@ OBJS := $(addprefix $(OUT)/nh/,$(addsuffix .o,$(NHSRC_SRC) $(NHSRC_SHARE) \
         $(addprefix $(OUT)/pdc/,$(addsuffix .o,$(PDCSRC) $(PDCSDLSRC))) \
         $(addprefix $(OUT)/pad/,$(addsuffix .o,$(PADPURE))) \
         $(OUT)/pad/pad.o $(OUT)/pad/pad_draw.o $(OUT)/pad/pad_nethack.o \
-        $(OUT)/ps5main.o
+        $(OUT)/userrc/userrc.o $(OUT)/ps5main.o
 
 all: nethack-native.objs
 
@@ -129,6 +132,12 @@ $(OUT)/pdc/%.o: $(PDC)/sdl2/%.c
 $(PAD)/pad_default_bindings.h: $(PAD)/padbindings.txt
 	$(MAKE) -C $(PAD) pad_default_bindings.h
 
+# The player's option changes (userrc/userrc.h): pure, host-tested with
+# `make -C userrc test`.
+$(OUT)/userrc/userrc.o: $(PS5DIR)/userrc/userrc.c $(PS5DIR)/userrc/userrc.h
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -std=c99 -Wall -Wextra -c -o $@ $<
+
 $(OUT)/pad/%.o: $(PAD)/%.c $(wildcard $(PAD)/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -std=c99 -Wall -Wextra -c -o $@ $<
@@ -145,13 +154,34 @@ $(OUT)/pad/pad_nethack.o: $(PAD)/pad_nethack.c $(OUT)/gen/date.h $(wildcard $(PA
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) $(NHDEFS) $(NHINC) -c -o $@ $<
 
-$(OUT)/ps5main.o: $(PS5DIR)/ps5main.c
+$(OUT)/ps5main.o: $(PS5DIR)/ps5main.c $(PS5DIR)/userrc/userrc.h
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) -Wall -DSDL_MAIN_HANDLED -DPS5_CONTROLLER $(EXTRA) \
-	    -I$(PDC)/common -I$(PAD) $(SDLINC) \
+	    -I$(PDC)/common -I$(PAD) -I$(PS5DIR)/userrc $(SDLINC) \
 	    -isystem $(PS5_OPENGL_PREFIX)/include -c -o $@ $<
+
+# The title folder, linked.  Pass LLVM_CONFIG (and PATH) through when the
+# boilerplate's LLVM 18 tools are not installed.
+package: nethack-native.objs
+	bash $(PS5DIR)/package-native.sh --build
+
+# Upload the packaged folder with PS5_Vulkan's deploy tool: the console's
+# address comes from PS5_Vulkan's ignored .env (or PS5_HOST and friends).
+# It refuses while any application runs, so close the title first; files
+# whose size matches are skipped, except the text files listed here, which
+# can change without changing size.  `make deploy` does not rebuild: run
+# `make package deploy` for both.
+PS5_VULKAN  ?= $(HOME)/PS5_Vulkan
+TITLE_ID    ?= $(shell python3 -c 'import json; print(json.load(open("$(NH)/sce_sys/param.json"))["titleId"])' 2>/dev/null || echo PPSA92042)
+TITLE_DIR   := $(PS5DIR)/build-ps5/app/dist/$(TITLE_ID)
+DEPLOY_FLAGS ?= --always .nethackrc --always padbindings.txt --always sysconf
+
+deploy:
+	@test -f $(TITLE_DIR)/eboot.bin || \
+	    { echo "deploy: no $(TITLE_DIR)/eboot.bin; run make -f Makefile.native package" >&2; exit 1; }
+	python3 $(PS5_VULKAN)/tools/deploy-title-folder.py $(TITLE_DIR) $(DEPLOY_FLAGS)
 
 clean:
 	rm -rf $(OUT) nethack-native.objs build-ps5
 
-.PHONY: all clean
+.PHONY: all package deploy clean

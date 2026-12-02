@@ -13,7 +13,10 @@
  *
  * The spec's held radial: releasing the held layer with the stick aimed
  * (aim_dir 0..7) fires the slice in that direction, unless a slot button was
- * pressed while it was held; released centred, it fires nothing.
+ * pressed while it was held; released centred, it fires nothing.  Once the
+ * radial shows, Cross pressed with the stick aimed chooses the highlighted
+ * slice, not the layer's own Cross binding (ps5_pad_chord_press_aimed): what
+ * the player sees highlighted wins.
  *
  * Owner: pad.c holds one struct ps5_pad_chord; it is plain data, reset with
  * ps5_pad_chord_reset() (also when the controller goes away). */
@@ -58,6 +61,12 @@ struct ps5_pad_fire ps5_pad_chord_press(struct ps5_pad_chord *c,
                                         enum ps5_pad_button b,
                                         enum ps5_pad_press_mode mode,
                                         uint32_t now_ms);
+/* ps5_pad_chord_press, except that Cross pressed while the layer's radial
+ * shows and the stick aims (aim_dir 0..7) fires the aimed slice. */
+struct ps5_pad_fire ps5_pad_chord_press_aimed(struct ps5_pad_chord *c,
+                                              enum ps5_pad_button b,
+                                              enum ps5_pad_press_mode mode,
+                                              int aim_dir, uint32_t now_ms);
 struct ps5_pad_fire ps5_pad_chord_release(struct ps5_pad_chord *c,
                                           enum ps5_pad_button b, int aim_dir,
                                           uint32_t now_ms);

@@ -2345,6 +2345,10 @@ extern int dotogglepickup(void);
 extern int toggle_bool_option(const char *);
 extern void option_help(void);
 extern void all_options_strbuf(strbuf_t *) NONNULLARG1;
+#ifdef PS5_NATIVE
+/* sys/ps5/ps5main.c: the options menu closed (sys/ps5/userrc/userrc.h) */
+extern void ps5_options_changed(const char *, const char *);
+#endif
 extern void next_opt(winid, const char *) NONNULLARG2;
 extern int fruitadd(char *, struct fruit *) NONNULLARG1;
 extern boolean parsebindings(char *) NONNULLARG1;

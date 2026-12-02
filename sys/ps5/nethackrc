@@ -21,3 +21,142 @@ OPTIONS=force_invmenu
 # up to date whenever the game has waited ten seconds for a command, so a
 # recovered game resumes where it was left, even one restored from a save.
 OPTIONS=checkpoint,idlecheckpoint
+
+# ---- Play --------------------------------------------------------------
+# Picked from statico's dotfiles .nethackrc (github.com/statico/dotfiles).
+# Walking into rock with a wielded pick digs; wielding a new weapon keeps
+# the old one as the alternate (x swaps back); a longer message history;
+# an HP bar on the status line; "uncursed" always shown, so the colours
+# below can tell unknown items from uncursed ones; at the end of a game,
+# the inventory, attributes, kills, genocides, conduct and overview are
+# shown without a y/n prompt for each.
+OPTIONS=autodig,pushweapon,hitpointbar,!implicit_uncursed
+OPTIONS=msghistory:60
+OPTIONS=disclose:+i +a +v +g +c +o
+
+# ---- From the NetHack wiki's options list -----------------------------
+# A slip of the stick onto a known trap asks y/n first (the pad answers it
+# on buttons); pray keeps NetHack's default.  Not swim: it refuses water
+# and lava without the 'm' prefix, which the pad cannot send.
+OPTIONS=paranoid_confirmation:pray trap
+# Three status lines: with hitpointbar, showexp, time and the conditions,
+# two lines cut the end off.  The screen has 32 rows.
+OPTIONS=statuslines:3
+# Unidentified items show the buy and sell prices already seen.
+OPTIONS=price_quotes
+# Pick-up, loot and inventory lists sorted by class, then name (fixinv
+# keeps each item's letter); discoveries by class and subclass; kills and
+# genocides by monster class.
+OPTIONS=sortloot:full,sortdiscoveries:s,sortvanquished:c
+# Left off on purpose: mention_walls (a message whenever the stick pushes
+# into a wall); showdamage, spot_monsters, mon_movement (more messages,
+# more --More--); query_menu (the pad answers y/n on buttons);
+# weaponstatus, armorstatus, terrainstatus (not shown by curses' status
+# window).  travel, autodescribe, safe_wait, tips and fireassist are on by
+# default.
+
+# ---- Messages ----------------------------------------------------------
+# stop: wait for a key even mid-run; hide: never shown.
+MSGTYPE=stop "feel hungry"
+MSGTYPE=stop "feel weak"
+MSGTYPE=stop "Blecch.*Rotten"
+MSGTYPE=stop "You are slowing down."
+MSGTYPE=stop "You find it hard to breathe."
+MSGTYPE=stop "You begin bashing.*"
+MSGTYPE=stop "Your .* slips from your hand."
+MSGTYPE=hide "You swap places with .*"
+MSGTYPE=hide "You start digging."
+MSGTYPE=hide "You hit the rock with all your might."
+MSGTYPE=hide "You succeed in cutting away some rock."
+MSGTYPE=hide "turns to flee"
+
+# ---- Status line -------------------------------------------------------
+OPTIONS=hilite_status:gold/always/yellow
+OPTIONS=hilite_status:gold/up/yellow/down/brown
+OPTIONS=hilite_status:experience-level/changed/white/cyan
+OPTIONS=hilite_status:characteristics/<5/red
+OPTIONS=hilite_status:characteristics/>6/orange
+OPTIONS=hilite_status:characteristics/>8/brown
+OPTIONS=hilite_status:characteristics/>11/yellow
+OPTIONS=hilite_status:characteristics/>13/green
+OPTIONS=hilite_status:characteristics/>16/cyan
+OPTIONS=hilite_status:characteristics/>18/lightblue
+OPTIONS=hilite_status:characteristics/up/green/down/red
+OPTIONS=hilite_status:hitpoints/100%/grey&normal
+OPTIONS=hilite_status:hitpoints/<100%/green&normal
+OPTIONS=hilite_status:hitpoints/<66%/yellow&normal
+OPTIONS=hilite_status:hitpoints/<50%/orange&normal
+OPTIONS=hilite_status:hitpoints/<33%/red&bold
+OPTIONS=hilite_status:hitpoints/<15%/red&inverse
+OPTIONS=hilite_status:power/100%/grey&normal
+OPTIONS=hilite_status:power/<100%/green&normal
+OPTIONS=hilite_status:power/<66%/yellow&normal
+OPTIONS=hilite_status:power/<50%/orange&normal
+OPTIONS=hilite_status:power/<33%/red&bold
+OPTIONS=hilite_status:cap/burdened/yellow/stressed/orange/strained/red&bold/overtaxed/red&inverse/overloaded/red&inverse
+OPTIONS=hilite_status:hunger/satiated/yellow/hungry/orange/weak/red&bold/fainting/red&inverse/fainted/red&inverse
+OPTIONS=hilite_status:condition/hallu/yellow
+OPTIONS=hilite_status:condition/conf/orange
+OPTIONS=hilite_status:condition/stun/red&bold
+OPTIONS=hilite_status:condition/termill/red&inverse
+OPTIONS=hilite_status:condition/foodpois/red&inverse
+OPTIONS=hilite_status:condition/slime/red&inverse
+
+# ---- Menu colours ------------------------------------------------------
+# POSIX extended regular expressions; where several match, the last wins,
+# so general rules come first.
+
+# #enhance
+MENUCOLOR="^ *[a-z] - +[a-z -]+ +\[(Unskilled|Basic|Skilled|Expert|Master|Grand Master)\]$"=white
+
+# Blessed, uncursed, cursed
+MENUCOLOR="blessed"=green
+MENUCOLOR="uncursed"=white
+MENUCOLOR=" cursed"=red
+MENUCOLOR="holy"=lightcyan
+MENUCOLOR="unholy"=magenta
+MENUCOLOR="blessed (clear potions?|potions? called water)"=lightcyan
+MENUCOLOR="cursed (clear potions?|potions? called water)"=magenta
+
+# Charges and enchantment
+MENUCOLOR="\([0-9]+:.*\)"=yellow
+MENUCOLOR="\([0-9]+:0\)"=brown
+MENUCOLOR="\(-1:0\)"=brown&underline
+MENUCOLOR="-[1-9]"=magenta
+MENUCOLOR="worthless"=brown
+MENUCOLOR="named empty"=brown
+
+# Items in use: underlined, green if blessed, orange if cursed
+MENUCOLOR="\((weapon in .*|wielded.*|alternate weapon.*|in quiver.*|at the ready|being worn|embedded in your skin|on left .*|on right .*|in use)\)|tethered"=white&underline
+MENUCOLOR="blessed .* (\((weapon in .*|wielded.*|alternate weapon.*|in quiver.*|at the ready|being worn|embedded in your skin|on left .*|on right .*|in use)\)|tethered)"=lightgreen&underline
+MENUCOLOR=" cursed .* (\((weapon in .*|wielded.*|alternate weapon.*|in quiver.*|at the ready|being worn|embedded in your skin|on left .*|on right .*|in use)\)|tethered)"=orange&underline
+
+# Things that destroy a bag of holding or what is in it
+MENUCOLOR=" holding"=lightmagenta
+MENUCOLOR="(Put|Take) .* holding|holding .* empty|Do what with (your|the bag) .* holding|Look inside the .* holding|stash one item into the .* holding"=gray
+MENUCOLOR="tricks|cancel|vanish"=lightmagenta
+
+# Spell failure rates
+MENUCOLOR=" 0% "=lightcyan
+MENUCOLOR=" [1-9]% "=lightgreen
+MENUCOLOR=" (1[0-9]|2[0-4])% "=green
+MENUCOLOR=" (2[5-9]|[34][0-9])% "=brown
+MENUCOLOR=" ([56][0-9]|7[0-4])% "=red
+MENUCOLOR=" (7[5-9]|[89][0-9])% "=orange
+MENUCOLOR=" 100% "=orange&underline
+
+# Lamps
+MENUCOLOR="magic lamp"=blue&bold
+MENUCOLOR=" \(lit\)"=white&underline
+MENUCOLOR="(magic lamp|lamp called magic) \(lit\)"=lightblue&underline
+
+# Worth keeping
+MENUCOLOR="blessed (.* )?unicorn horn"=blue&bold
+MENUCOLOR="blessed (stone called luck.*|luckstone)"=blue&bold
+MENUCOLOR="lizard corpse"=blue&bold
+MENUCOLOR="wand .* wishing"=blue&bold
+MENUCOLOR="uncursed scroll .* scare monster"=blue
+MENUCOLOR="blessed scroll .* scare monster"=blue&bold
+MENUCOLOR=" cursed scroll .* scare monster"=orange
+MENUCOLOR=" (Bell of Opening|silver bell|Candelabrum of Invocation|candelabrum|Book of the Dead|papyrus spellbook)"=magenta
+MENUCOLOR=" gold pieces?"=yellow

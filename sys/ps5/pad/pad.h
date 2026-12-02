@@ -16,10 +16,11 @@
  * Radials (spec "Radials"): held ones (L1/R1 layers; the context radial
  * opened while Cross is still down; the direction radial opened while R2 is
  * down) choose the aimed slice when their button is released and cancel
- * when released with the stick centred.  Clicked ones (questions, the
- * command pages, a context radial opened after Cross was let go) choose the
- * aimed slice with Cross and close with Circle.  While a layer is held or a
- * radial is open the left stick only aims. */
+ * when released with the stick centred.  Clicked ones (the command pages,
+ * a context radial opened after Cross was let go) choose the aimed slice
+ * with Cross and close with Circle.  While a layer is held or a radial is
+ * open the left stick only aims.  Questions are no radial: each answer is
+ * pressed on its own button (pad_slots.h), listed in the hint strip. */
 #ifndef PS5_PAD_H
 #define PS5_PAD_H
 
@@ -44,6 +45,8 @@ struct ps5_pad_view {
     enum ps5_pad_layer layer;   /* held layer, NONE if none */
     int radial_open;            /* a radial is to be drawn */
     int radial_held;            /* chosen on release, not with Cross */
+    int question;               /* radial holds a question's answers, by
+                                   button; shown in the strip only */
     int aim;                    /* aimed slice direction, -1 centred */
     int page, pages;            /* command pages: which, how many */
     struct ps5_pad_radial radial;

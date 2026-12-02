@@ -51,7 +51,7 @@ each with the chord that fires it ("Eat · L1+Square"). Push the stick toward
 a slice and let go of L1 to choose it; let go with the stick centred and
 nothing happens. Or press the button while holding L1, before the radial has
 even appeared. The command pages name the chord for every command that has
-one, and "pages only" for the rest.
+one; a command with no shortcut shows its name alone.
 
 **Everywhere else**
 
@@ -60,7 +60,7 @@ one, and "pages only" for the rest.
 | Menus | Stick or d-pad ↑↓ move the highlight, ←→ page; ✕ selects (or ticks, where you pick several); hold ✕ to set a count; □ OK; △ all or none; L1/R1 previous/next section; L2/R2 first/last row; ○ cancel |
 | Text to read | ↑↓ scroll, L1/R1 page, L2/R2 start/end, ✕ or ○ close |
 | `>>` (more messages) | ✕ continue, ○ skip the turn's messages; directions do nothing, so walking never dismisses a message unread |
-| Questions ("Really attack?") | A radial: yes is △'s slice, no is □'s; △ and □ answer directly, the stick and ✕ choose, ✕ alone gives the default, ○ cancels |
+| Questions ("Really attack?") | No radial: each answer is on a button, listed in the bottom strip with the prompt's own word ("Recover [r]" → △ Recover). ✕ yes, ○ no, △ all (Random when picking a character), □ quit, the rest on △ then the d-pad; ○ cancels when no answer has it |
 | "In what direction?" | D-pad or stick, ✕ yourself, L1/R1 up/down, ○ cancel. After R2 (fire), keep R2 held, aim, and let go to fire that way |
 | Picking a spot | Stick moves the cursor (8 squares at a full push), d-pad one; ✕ select; L1/R1 previous/next thing of interest, L2/R2 previous/next monster; △ back to you; ○ cancel |
 | Typing (names, engravings, wishes) | The PS5's own keyboard opens at once; cancelling it cancels the prompt |
@@ -87,7 +87,31 @@ bash package-native.sh --build    # -> build-ps5/app/dist/PPSA92042{,.zip}
 ```
 
 Copy the `PPSA92042` folder to `/data/homebrew/` on the PS5 (for example
-over FTP), and ShadowMountPlus installs it.
+over FTP), and ShadowMountPlus installs it. `make -f Makefile.native package
+deploy` does both steps with PS5_Vulkan's `tools/deploy-title-folder.py`
+(console address from its `.env`; it refuses while a title is running, and
+skips files already on the console at the same size).
+
+### Options
+
+The title ships its defaults read-only as `/app0/.nethackrc`, built from
+`sys/ps5/nethackrc`. Anything changed in NetHack's options menu (Options →
+Commands → System → Options) is saved in `/data/nethack-ps5/nethackrc` when
+the menu closes. `/data` survives reinstalling, updating and deleting the
+title.
+
+At startup the title writes the defaults, minus every option the player file
+sets, and then the player file, to `/download0/nethack/nethackrc.merged`.
+NetHack reads that file through `NETHACKOPTIONS`. NetHack refuses an option
+that is set twice, which is why the matching defaults are removed. Delete the
+player file over FTP to go back to the defaults.
+
+A rule that ships with the defaults (a menu colour, a message type, a status
+highlight) can't be removed from the menu, because the config format can't
+express a removal. Rules you add, and later remove, are kept and dropped
+correctly. `/data/nethack-ps5.log` has one `options:` line per startup and
+per save. The rules are in `userrc/userrc.h`; `make -C userrc test` runs the
+host tests.
 
 ### Releasing the title
 

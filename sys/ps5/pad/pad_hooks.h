@@ -23,14 +23,16 @@
 
 void ps5_pad_hook_push(enum ps5_pad_context c);
 void ps5_pad_hook_pop(enum ps5_pad_context c);
-/* A single-key prompt: pushes QUESTION (shown as a radial) or PROMPT and
+/* A single-key prompt: pushes QUESTION (answers on buttons) or PROMPT and
  * returns it, or PS5_PAD_CTX_COUNT when nothing was pushed (no choices:
  * NetHack's own input state decides, as for "In what direction?"). */
 enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
                                            const char *choices, char def);
 /* A pick-one menu of n entries that may show as the context radial; 1 if
  * it does (the caller then pushes PS5_PAD_CTX_CONTEXT_MENU), 0 if not.
- * Only when ps5_pad_context_radial_next is set, which it clears. */
+ * Only when ps5_pad_context_radial_next is set, which it clears.  With
+ * one entry there is no radial: its key is sent at once, and 1 returned,
+ * so the menu reads it as the choice. */
 int ps5_pad_hook_menu(const char *const *labels, const char *selectors,
                       int n);
 enum ps5_pad_menu_op ps5_pad_hook_menu_op_take(void);

@@ -255,13 +255,107 @@ static void test_glue_stick_unlatches_inside_radial(void)
     CHECK(ps5_pad_hook_question("Really attack?", "yn", 'n')
           == PS5_PAD_CTX_QUESTION);
     stick(-1, 100);
-    button(J_TRIANGLE, 1, 150);
+    button(J_CROSS, 1, 150);
     CHECK(strcmp(keys(), "y") == 0);
-    button(J_TRIANGLE, 0, 170);
+    button(J_CROSS, 0, 170);
     ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
     stick(0, 300);
     ps5_pad_poll(360);
     CHECK(strcmp(keys(), "k") == 0);
+}
+
+/* A question is no radial: each answer's button answers it (y Cross, n
+ * Circle, the third on Triangle), and the overlay draws no radial. */
+static void test_glue_question_buttons(void)
+{
+    struct ps5_pad_view v;
+
+    fresh();
+    CHECK(ps5_pad_hook_question("Destroy [y], Recover [r], or Cancel [n]?",
+                                "ynr", 'n')
+          == PS5_PAD_CTX_QUESTION);
+    ps5_pad_view_get(&v, 10);
+    CHECK(!v.radial_open && v.question);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_TRIANGLE].label,
+                 "Recover") == 0);
+    button(J_TRIANGLE, 1, 20);
+    CHECK(strcmp(keys(), "r") == 0);
+    button(J_TRIANGLE, 0, 40);
+    button(J_CIRCLE, 1, 60);
+    CHECK(strcmp(keys(), "n") == 0);
+    button(J_CIRCLE, 0, 80);
+    ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
+    ps5_pad_view_get(&v, 100);
+    CHECK(!v.question);
+}
+
+/* role.c's "Shall I pick ...? [ynaq]" passes no choices: they come from
+ * the prompt, so it is a question (Cross answers y), not a bare prompt
+ * whose Triangle sends '?' and only asks again. */
+static void test_glue_question_choices_in_prompt(void)
+{
+    struct ps5_pad_view v;
+
+    fresh();
+    stub_input = PS5_PAD_IN_OTHER;
+    CHECK(ps5_pad_hook_question("Shall I pick character's race, role, "
+                                "gender and alignment for you? [ynaq]",
+                                NULL, '\0')
+          == PS5_PAD_CTX_QUESTION);
+    ps5_pad_view_get(&v, 10);
+    CHECK(v.question);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_CROSS].label, "Yes") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_CIRCLE].label, "No") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_TRIANGLE].label, "Random") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_SQUARE].label, "Quit") == 0);
+    button(J_CROSS, 1, 20);
+    CHECK(strcmp(keys(), "y") == 0);
+    button(J_CROSS, 0, 40);
+    ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
+    CHECK(ps5_pad_hook_question("What do you want to wield? [- ab or ?*]",
+                                NULL, '\0')
+          == PS5_PAD_CTX_PROMPT);
+    ps5_pad_hook_pop(PS5_PAD_CTX_PROMPT);
+}
+
+/* "Act here" with one thing to do does it: no radial with one slice. */
+static void test_glue_context_menu_of_one_chooses_it(void)
+{
+    static const char *const one[1] = { "Pick up an orcish dagger" };
+    static const char *const two[2] = { "Pick up an orcish dagger",
+                                         "Look here" };
+    struct ps5_pad_view v;
+
+    fresh();
+    ps5_pad_context_radial_next = 1;
+    CHECK(ps5_pad_hook_menu(one, "a", 1) == 1);
+    CHECK(strcmp(keys(), "a") == 0);
+    ps5_pad_view_get(&v, 10);
+    CHECK(!v.radial_open);
+    ps5_pad_context_radial_next = 1;
+    CHECK(ps5_pad_hook_menu(two, "ab", 2) == 1);
+    CHECK(strcmp(keys(), "") == 0);
+    ps5_pad_view_get(&v, 20);
+    CHECK(v.radial_open);
+}
+
+/* Holding L1 with the radial showing and the stick on Eat (west), Cross
+ * eats; it does not apply (L1+Cross).  Letting go of L1 adds nothing. */
+static void test_glue_cross_takes_highlighted_slice(void)
+{
+    fresh();
+    button(J_L1, 1, 0);
+    ps5_pad_poll(300);
+    stick(6, 310);
+    ps5_pad_poll(370); /* past the stick's 50 ms settle */
+    CHECK(view_at(370).aim == 6);
+    button(J_CROSS, 1, 380);
+    CHECK(strcmp(keys(), "e") == 0);
+    button(J_CROSS, 0, 400);
+    button(J_L1, 0, 420);
+    stick(-1, 430);
+    ps5_pad_poll(500);
+    CHECK(strcmp(keys(), "") == 0);
 }
 
 /* Presses made while the system keyboard was open are caught up before its
@@ -308,6 +402,10 @@ static const struct test_case cases[] = {
     CASE(test_glue_cross_hold_aim_release_chooses),
     CASE(test_glue_direction_ends_with_prompt),
     CASE(test_glue_stick_unlatches_inside_radial),
+    CASE(test_glue_question_buttons),
+    CASE(test_glue_cross_takes_highlighted_slice),
+    CASE(test_glue_context_menu_of_one_chooses_it),
+    CASE(test_glue_question_choices_in_prompt),
     CASE(test_glue_keyboard_presses_swallowed),
     CASE(test_glue_position_ends_on_select),
 };

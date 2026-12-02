@@ -296,12 +296,29 @@ curses_init_nhwindows(
 }
 
 /* Use the general role/race/&c selection originally implemented for tty. */
+#ifdef PS5_CONTROLLER
+/* Quitting before a game starts ends the program: ask first, as #quit
+   does in a game.  Escape (Circle) answers no. */
+static boolean
+curses_really_quit(void)
+{
+    return yn_function("Really quit the game?", ynchars, 'n', FALSE) == 'y';
+}
+#endif
+
 void
 curses_player_selection(void)
 {
 #if 1
+#ifdef PS5_CONTROLLER
+    do {
+        if (genl_player_setup(0))
+            return; /* success */
+    } while (!curses_really_quit()); /* "no": choose again */
+#else
     if (genl_player_setup(0))
         return; /* success */
+#endif
 
     /* quit/cancel */
     curses_bail((const char *) NULL);
@@ -317,6 +334,9 @@ curses_player_selection(void)
 void
 curses_askname(void)
 {
+#ifdef PS5_CONTROLLER
+ again:
+#endif
 #ifdef SELECTSAVED
     if (iflags.wc2_selectsaved && !iflags.renameinprogress)
         switch (restore_menu(MAP_WIN)) {
@@ -338,6 +358,12 @@ curses_askname(void)
     return;
 
  bail:
+#ifdef PS5_CONTROLLER
+    if (!curses_really_quit()) {
+        svp.plname[0] = '\0';
+        goto again;
+    }
+#endif
     /* message is delivered via raw_print() */
     curses_bail("\nUntil next time then...\n");
     /*NOTREACHED*/

@@ -25,7 +25,7 @@ enum radial_kind {
     RADIAL_NONE,
     RADIAL_PAGES,     /* clicked: Options */
     RADIAL_CONTEXT,   /* the #herecmdmenu menu; held or clicked */
-    RADIAL_QUESTION,  /* clicked: a few answers */
+    RADIAL_QUESTION,  /* not drawn: each answer on its button, in the strip */
     RADIAL_DIRECTION  /* held: "In what direction?" raised with R2 down */
 };
 
@@ -265,7 +265,13 @@ void ps5_pad_hook_resume(void)
 enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
                                            const char *choices, char def)
 {
-    (void) prompt;
+    char inline_choices[PS5_PAD_SLOTS + 1];
+
+    /* "Shall I pick ... for you? [ynaq]": the choices are in the prompt */
+    if (!choices && ps5_pad_nh_input() != PS5_PAD_IN_GETDIR
+        && ps5_pad_slots_prompt_choices(prompt, inline_choices,
+                                        sizeof inline_choices) == 0)
+        choices = inline_choices;
     if (!choices) {
         /* "In what direction?": getdir sets its input state, but answering
            through yn_function leaves it set afterwards, so the context is
@@ -277,7 +283,7 @@ enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
         ps5_pad_hook_push(c);
         return c;
     }
-    if (ps5_pad_slots_question(choices, def, &pad.slices) == 0) {
+    if (ps5_pad_slots_question(prompt, choices, def, &pad.slices) == 0) {
         pad.radial = RADIAL_QUESTION;
         pad.radial_held = 0;
         pad.dirty = 1;
@@ -294,6 +300,11 @@ int ps5_pad_hook_menu(const char *const *labels, const char *selectors,
     if (!ps5_pad_context_radial_next)
         return 0;
     ps5_pad_context_radial_next = 0;
+    if (n == 1 && selectors[0]) {
+        /* one thing to do here: do it, no radial to choose from */
+        send_char(selectors[0]);
+        return 1;
+    }
     if (ps5_pad_slots_menu(labels, selectors, n, &pad.slices) != 0)
         return 0;
     pad.radial = RADIAL_CONTEXT;
@@ -399,7 +410,7 @@ static void fire(struct ps5_pad_fire f, uint32_t now)
 static int stick_aims(void)
 {
     return ps5_pad_chord_layer(&pad.chord) != PS5_PAD_LAYER_NONE
-           || pad.radial != RADIAL_NONE;
+           || (pad.radial != RADIAL_NONE && pad.radial != RADIAL_QUESTION);
 }
 
 static void stick_move(int dir, int full)
@@ -479,14 +490,11 @@ static void clicked_press(enum ps5_pad_button button)
                        % pad.pages);
         }
         break;
-    case RADIAL_QUESTION:
-        if (button == PS5_PAD_CROSS && (aimed || pad.slices.default_key))
-            send_char(aimed ? aimed->key : pad.slices.default_key);
+    case RADIAL_QUESTION: /* each answer's own button; Circle else cancels */
+        if (button < PS5_PAD_SLOTS && pad.slices.slots[button].used)
+            send_slice(&pad.slices.slots[button]);
         else if (button == PS5_PAD_CIRCLE)
             send_char('\033');
-        else if (button == PS5_PAD_TRIANGLE || button == PS5_PAD_SQUARE)
-            send_slice(pad.slices.slots[button].used ? &pad.slices.slots[button]
-                                                     : NULL);
         break;
     case RADIAL_CONTEXT:
         if (button == PS5_PAD_CROSS)
@@ -521,7 +529,9 @@ static void press(enum ps5_pad_button button, uint32_t now)
     if (pad.current == PS5_PAD_CTX_MAP)
         layer = ps5_pad_chord_layer(&pad.chord);
     b = ps5_pad_bindings_find(&pad.bindings, pad.current, layer, button);
-    fire(ps5_pad_chord_press(&pad.chord, button, press_mode(b), now), now);
+    fire(ps5_pad_chord_press_aimed(&pad.chord, button, press_mode(b),
+                                   pad.stick.octant, now),
+         now);
     if (ps5_pad_chord_layer(&pad.chord) != layer)
         pad.dirty = 1;
 }
@@ -733,7 +743,10 @@ void ps5_pad_view_get(struct ps5_pad_view *v, uint32_t now)
     v->aim = pad.stick.octant;
     v->page = pad.page;
     v->pages = pad.pages;
-    if (pad.radial != RADIAL_NONE) {
+    if (pad.radial == RADIAL_QUESTION) {
+        v->question = 1; /* not drawn as a radial: the strip lists it */
+        v->radial = pad.slices;
+    } else if (pad.radial != RADIAL_NONE) {
         v->radial_open = 1;
         v->radial_held = pad.radial_held;
         v->radial = pad.slices;

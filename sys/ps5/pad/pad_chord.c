@@ -102,6 +102,26 @@ struct ps5_pad_fire ps5_pad_chord_press(struct ps5_pad_chord *c,
     return fire(layer, b, 0, 0);
 }
 
+struct ps5_pad_fire ps5_pad_chord_press_aimed(struct ps5_pad_chord *c,
+                                              enum ps5_pad_button b,
+                                              enum ps5_pad_press_mode mode,
+                                              int aim_dir, uint32_t now_ms)
+{
+    enum ps5_pad_layer shown = ps5_pad_chord_radial(c, now_ms);
+    struct ps5_pad_fire f;
+
+    if (b != PS5_PAD_CROSS || shown == PS5_PAD_LAYER_NONE || aim_dir < 0
+        || aim_dir >= 8)
+        return ps5_pad_chord_press(c, b, mode, now_ms);
+    /* Cross is held and the layer used (its release fires nothing more);
+       what fires is the highlighted slice */
+    f = ps5_pad_chord_press(c, b, PS5_PAD_PRESS_ONCE, now_ms);
+    f.fired = 1;
+    f.layer = shown;
+    f.button = ps5_pad_dir_button(aim_dir);
+    return f;
+}
+
 struct ps5_pad_fire ps5_pad_chord_release(struct ps5_pad_chord *c,
                                           enum ps5_pad_button b, int aim_dir,
                                           uint32_t now_ms)

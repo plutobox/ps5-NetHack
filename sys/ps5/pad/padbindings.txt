@@ -84,7 +84,7 @@ text  -  circle    key:\e            "Close"      -
 more  -  cross     key:\n            "Continue"       -
 more  -  circle    key:\e            "Skip messages"  -
 
-# ---- a single-key prompt that is not a question radial --------------------
+# ---- a single-key prompt that is not a question ------------------------
 prompt  -  cross     key:\n          "Confirm"     -
 prompt  -  square    key:*           "Everything"  -
 prompt  -  triangle  key:?           "List"        -

@@ -7,10 +7,12 @@
  * labels - and the strip shows what the buttons do on the screen in front
  * of the player, the held layer's badge in gold while L1 or R1 is down.
  *
- * A radial has 8 slices at the stick's 8 directions, each where its button
- * sits on the pad (pad_slots.h), with its badge, its name and the chord that
- * fires it from the map; the slice the stick points at is lit, and the hub
- * names the radial.  No slice is "cancel": the strip says how to close.
+ * A radial is a translucent disc with 8 slices at the stick's 8
+ * directions, each where its button sits on the pad (pad_slots.h), with its
+ * badge, its name and the chord that fires it from the map; the wedge and
+ * slice the stick points at are lit, and the hub names the radial.  No
+ * slice is "cancel": the strip says how to close.  Questions get no radial:
+ * the strip lists each answer on its button.
  *
  * The overlay is RGBA (bytes R, G, B, A); alpha 0 shows the game. */
 #include <math.h>
@@ -39,9 +41,11 @@ static const struct rgba col_text = { 228, 228, 238, 255 };
 static const struct rgba col_chord = { 150, 170, 222, 255 };
 static const struct rgba col_bar = { 14, 16, 26, 255 };
 static const struct rgba col_rule = { 50, 56, 84, 255 };
-static const struct rgba col_slice = { 30, 34, 52, 238 };
-static const struct rgba col_aimed = { 66, 78, 132, 248 };
-static const struct rgba col_dim = { 0, 0, 0, 150 };
+static const struct rgba col_disc = { 12, 14, 24, 170 };
+static const struct rgba col_edge = { 96, 108, 160, 210 };
+static const struct rgba col_wedge = { 70, 84, 150, 120 };
+static const struct rgba col_slice = { 26, 30, 48, 225 };
+static const struct rgba col_aimed = { 70, 84, 150, 240 };
 
 static Uint32 pixel(SDL_Surface *s, struct rgba c)
 {
@@ -94,6 +98,52 @@ static void ring(SDL_Surface *s, int cx, int cy, int r, int thick,
         for (x = -r; x <= r; x++)
             if (x * x + y * y <= outer && x * x + y * y >= inner)
                 dot(s, cx + x, cy + y, p);
+}
+
+/* A filled disc, row by row. */
+static void disc(SDL_Surface *s, int cx, int cy, int r, struct rgba c)
+{
+    int y;
+
+    for (y = -r; y <= r; y++) {
+        int half = (int) sqrt((double) (r * r - y * y));
+
+        fill(s, cx - half, cy + y, 2 * half + 1, 1, c);
+    }
+}
+
+/* The ring between radii `inner` and `outer`, within 22.5 degrees of
+ * compass direction `dir` (0 north, clockwise). */
+static void wedge(SDL_Surface *s, int cx, int cy, int inner, int outer,
+                  int dir, struct rgba c)
+{
+    const double pi = 3.14159265358979323846;
+    double mid = dir * pi / 4.0;
+    Uint32 p = pixel(s, c);
+    int x, y;
+
+    for (y = -outer; y <= outer; y++)
+        for (x = -outer; x <= outer; x++) {
+            int d2 = x * x + y * y;
+            double a, diff;
+
+            if (d2 > outer * outer || d2 < inner * inner)
+                continue;
+            a = atan2((double) x, (double) -y); /* 0 north, clockwise */
+            diff = fabs(remainder(a - mid, 2.0 * pi));
+            if (diff <= pi / 8.0)
+                dot(s, cx + x, cy + y, p);
+        }
+}
+
+/* A rectangle with fully rounded ends. */
+static void pill(SDL_Surface *s, int x, int y, int w, int h, struct rgba c)
+{
+    int r = h / 2;
+
+    fill(s, x + r, y, w - 2 * r, h, c);
+    disc(s, x + r, y + r, r, c);
+    disc(s, x + w - r - 1, y + r, r, c);
 }
 
 /* A filled triangle, by testing the bounding box. */
@@ -239,7 +289,7 @@ static int badge(SDL_Surface *s, SDL_Surface *font, int x, int y, int b,
 struct hint {
     int badge; /* a ps5_pad_button, or BADGE_DPAD; -1 for text alone */
     int gold;
-    char label[32];
+    char label[48];
 };
 
 #define MAX_HINTS 16
@@ -271,16 +321,27 @@ static int hints_for(const struct ps5_pad_view *v, struct hint *h)
         hint_add(h, &n, -1, 0, "Release to choose, centre to cancel");
         return n;
     }
+    if (v->question) { /* each answer on its button; Circle else cancels */
+        static const enum ps5_pad_button order[PS5_PAD_SLOTS] = {
+            PS5_PAD_CROSS, PS5_PAD_CIRCLE, PS5_PAD_TRIANGLE, PS5_PAD_SQUARE,
+            PS5_PAD_UP,    PS5_PAD_RIGHT,  PS5_PAD_DOWN,     PS5_PAD_LEFT,
+        };
+
+        for (i = 0; i < PS5_PAD_SLOTS; i++)
+            if (v->radial.slots[order[i]].used)
+                hint_add(h, &n, order[i], 0, v->radial.slots[order[i]].label);
+        /* Circle escapes, unless an answer took it; not hinted when an
+           answer already says "Cancel" (Escape answers the same) */
+        for (i = 0; i < PS5_PAD_SLOTS; i++)
+            if (v->radial.slots[i].used
+                && strcmp(v->radial.slots[i].label, "Cancel") == 0)
+                break;
+        if (!v->radial.slots[PS5_PAD_CIRCLE].used && i == PS5_PAD_SLOTS)
+            hint_add(h, &n, PS5_PAD_CIRCLE, 0, "Cancel");
+        return n;
+    }
     if (v->radial_open) {
         hint_add(h, &n, PS5_PAD_CROSS, 0, "Choose");
-        if (v->context == PS5_PAD_CTX_QUESTION) {
-            if (v->radial.slots[PS5_PAD_TRIANGLE].used)
-                hint_add(h, &n, PS5_PAD_TRIANGLE, 0,
-                         v->radial.slots[PS5_PAD_TRIANGLE].label);
-            if (v->radial.slots[PS5_PAD_SQUARE].used)
-                hint_add(h, &n, PS5_PAD_SQUARE, 0,
-                         v->radial.slots[PS5_PAD_SQUARE].label);
-        }
         if (v->pages > 1 && v->context == PS5_PAD_CTX_MAP) {
             char page[32];
 
@@ -364,14 +425,59 @@ static SDL_Rect draw_radial(SDL_Surface *s, SDL_Surface *font, int top,
                             const struct ps5_pad_view *v)
 {
     int cx = s->w / 2, cy = top / 2;
-    int radius = top / 2 - 120 < 340 ? top / 2 - 120 : 340;
-    int hub_w = (int) strlen(v->radial.title) * GLYPH_W + 40, slot;
-    SDL_Rect area;
+    int radius = top / 2 - 120 < 300 ? top / 2 - 120 : 300;
+    int outer = radius + 56, hub = 0, slot;
+    SDL_Rect area = { cx - outer, cy - outer, 2 * outer + 1, 2 * outer + 1 };
 
-    area.x = cx - radius - 260;
-    area.y = cy - radius - 70;
-    area.w = 2 * (radius + 260);
-    area.h = 2 * (radius + 70);
+    /* the disc, its edge, and the wedge the stick points at */
+    disc(s, cx, cy, outer, col_disc);
+    ring(s, cx, cy, outer, 3, col_edge);
+    /* the hub: what this radial is */
+    if (v->radial.title[0]) {
+        int tw = (int) strlen(v->radial.title) * GLYPH_W;
+
+        hub = tw / 2 + 24 > 72 ? tw / 2 + 24 : 72;
+        if (hub > radius - 40)
+            hub = radius - 40;
+    }
+    if (v->aim >= 0)
+        wedge(s, cx, cy, hub > 0 ? hub : 24, outer - 3, v->aim, col_wedge);
+    if (v->radial.title[0]) {
+        int tw = (int) strlen(v->radial.title) * GLYPH_W;
+
+        disc(s, cx, cy, hub, col_slice);
+        ring(s, cx, cy, hub, 2, col_edge);
+        text(s, font, cx - tw / 2, cy - GLYPH_H / 2, v->radial.title,
+             col_text);
+    }
+
+    for (slot = 0; slot < PS5_PAD_SLOTS; slot++) {
+        const struct ps5_pad_slot *sl = &v->radial.slots[slot];
+        int dir = ps5_pad_button_dir((enum ps5_pad_button) slot);
+        double a = dir * 3.14159265358979323846 / 4.0;
+        int lw, cw, w, h = sl->chord[0] ? 84 : 52, bx, by;
+        SDL_Rect box;
+
+        if (!sl->used || dir < 0)
+            continue;
+        lw = (int) strlen(sl->label) * GLYPH_W;
+        cw = (int) strlen(sl->chord) * GLYPH_W;
+        w = 16 + 32 + 12 + (lw > cw ? lw : cw) + 28;
+        bx = cx + (int) lround(radius * sin(a)) - w / 2;
+        by = cy - (int) lround(radius * cos(a)) - h / 2;
+        if (bx < 8)
+            bx = 8;
+        if (bx + w > s->w - 8)
+            bx = s->w - 8 - w;
+        pill(s, bx, by, w, h, dir == v->aim ? col_aimed : col_slice);
+        badge(s, font, bx + 16, by + 10, slot, 0);
+        text(s, font, bx + 16 + 32 + 12, by + 10, sl->label, col_text);
+        if (sl->chord[0])
+            text(s, font, bx + 16 + 32 + 12, by + 10 + GLYPH_H, sl->chord,
+                 col_chord);
+        box.x = bx, box.y = by, box.w = w, box.h = h;
+        SDL_UnionRect(&area, &box, &area);
+    }
     if (area.x < 0)
         area.w += area.x, area.x = 0;
     if (area.y < 0)
@@ -380,32 +486,6 @@ static SDL_Rect draw_radial(SDL_Surface *s, SDL_Surface *font, int top,
         area.w = s->w - area.x;
     if (area.y + area.h > top)
         area.h = top - area.y;
-    fill(s, area.x, area.y, area.w, area.h, col_dim);
-
-    /* the hub: what this radial is */
-    fill(s, cx - hub_w / 2, cy - 28, hub_w, 56, col_slice);
-    text(s, font, cx - hub_w / 2 + 20, cy - 16, v->radial.title, col_text);
-
-    for (slot = 0; slot < PS5_PAD_SLOTS; slot++) {
-        const struct ps5_pad_slot *sl = &v->radial.slots[slot];
-        int dir = ps5_pad_button_dir((enum ps5_pad_button) slot);
-        double a = dir * 3.14159265358979323846 / 4.0;
-        int lw, cw, w, h = sl->chord[0] ? 84 : 52, bx, by;
-
-        if (!sl->used || dir < 0)
-            continue;
-        lw = (int) strlen(sl->label) * GLYPH_W;
-        cw = (int) strlen(sl->chord) * GLYPH_W;
-        w = 32 + 12 + (lw > cw ? lw : cw) + 24;
-        bx = cx + (int) lround(radius * sin(a)) - w / 2;
-        by = cy - (int) lround(radius * cos(a)) - h / 2;
-        fill(s, bx, by, w, h, dir == v->aim ? col_aimed : col_slice);
-        badge(s, font, bx + 12, by + 10, slot, 0);
-        text(s, font, bx + 12 + 32 + 12, by + 10, sl->label, col_text);
-        if (sl->chord[0])
-            text(s, font, bx + 12 + 32 + 12, by + 10 + GLYPH_H, sl->chord,
-                 col_chord);
-    }
     return area;
 }
 

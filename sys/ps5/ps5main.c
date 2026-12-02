@@ -486,6 +486,10 @@ static const char *player_name(void)
 
 #define PLAYGROUND "/download0/nethack"
 
+/* Options: the shipped defaults plus the player's changes, which live in
+ * /data so a reinstall keeps them (userrc/userrc.h). */
+#include "userrc.h"
+
 static SDL_Window *window;
 static SDL_Surface *screen;     /* what PDCurses draws into */
 static GLuint texture, program, vertex_array;
@@ -1376,6 +1380,32 @@ void __wrap_exit(int status)
         sceKernelUsleep(1000000);
 }
 
+/* src/options.c: the options menu closed; keep what it changed. */
+void ps5_options_changed(const char *before, const char *after)
+{
+    char *old_user = NULL, *new_user = NULL;
+    int changed = 0;
+
+    if (ps5_userrc_read(PS5_USERRC_PATH, &old_user) < 0) {
+        printf("options: cannot read %s (errno %d); changes not kept\n",
+               PS5_USERRC_PATH, errno);
+        return;
+    }
+    if (ps5_userrc_update(before, after, old_user, &new_user, &changed)
+        != 0) {
+        printf("options: out of memory; changes not kept\n");
+    } else if (changed) {
+        mkdir(PS5_USERRC_DIR, 0755);
+        if (ps5_userrc_write(PS5_USERRC_PATH, new_user) == 0)
+            printf("options: saved to %s\n", PS5_USERRC_PATH);
+        else
+            printf("options: cannot write %s (errno %d)\n",
+                   PS5_USERRC_PATH, errno);
+    }
+    free(old_user);
+    free(new_user);
+}
+
 static void setup_playground(void)
 {
     /* NetHack's HACKDIR is the title root (/app0, read-only), where its data
@@ -1388,8 +1418,20 @@ static void setup_playground(void)
     ensure_file(PLAYGROUND "/logfile");
     ensure_file(PLAYGROUND "/xlogfile");
     ensure_file(PLAYGROUND "/livelog");
-    /* .nethackrc ships with the data; options set in the game last for it. */
+    /* .nethackrc ships with the data; the player's changes are read after
+     * it (userrc/userrc.h).  HOME stays /app0, so if the merge fails NetHack
+     * still reads the shipped defaults. */
     setenv("HOME", "/app0", 1);
+    mkdir(PS5_USERRC_DIR, 0755);
+    if (ps5_userrc_merge("/app0/.nethackrc", PS5_USERRC_PATH,
+                         PS5_USERRC_MERGED) == 0) {
+        setenv("NETHACKOPTIONS", "@" PS5_USERRC_MERGED, 1);
+        printf("options: /app0/.nethackrc + %s -> %s\n", PS5_USERRC_PATH,
+               PS5_USERRC_MERGED);
+    } else {
+        printf("options: merge failed (errno %d); /app0/.nethackrc only\n",
+               errno);
+    }
     if (!getenv("USER"))
         setenv("USER", "player", 1);
 }

@@ -432,6 +432,40 @@ static void test_chord_release_after_shortcut(void)
     CHECK(!f.fired);
 }
 
+/* With the radial showing, Cross picks the highlighted slice (E: Circle),
+ * not the layer's Cross; letting go of L1 then fires nothing more.  Before
+ * the radial shows, or with the stick centred, Cross is L1+Cross. */
+static void test_chord_cross_picks_aimed_slice(void)
+{
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press_aimed(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_ONCE, 2,
+                                  300);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_CIRCLE));
+    f = ps5_pad_chord_release(&ch, PS5_PAD_CROSS, 2, 350);
+    CHECK(!f.fired);
+    f = ps5_pad_chord_release(&ch, PS5_PAD_L1, 2, 400);
+    CHECK(!f.fired);
+
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press_aimed(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_ONCE, 2,
+                                  100); /* radial not shown yet */
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_CROSS));
+
+    chord_fresh();
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press_aimed(&ch, PS5_PAD_CROSS, PS5_PAD_PRESS_ONCE, -1,
+                                  300); /* centred */
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_CROSS));
+
+    chord_fresh(); /* other buttons keep their own slice */
+    (void) ps5_pad_chord_press(&ch, PS5_PAD_L1, PS5_PAD_PRESS_ONCE, 0);
+    f = ps5_pad_chord_press_aimed(&ch, PS5_PAD_SQUARE, PS5_PAD_PRESS_ONCE, 2,
+                                  300);
+    CHECK(FIRED(f, PS5_PAD_LAYER_L1, PS5_PAD_SQUARE));
+}
+
 static void test_chord_radial_delay(void)
 {
     chord_fresh();
@@ -615,7 +649,7 @@ static void test_slots_layer_l1(void)
     CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].chord, "R1+Circle") == 0);
 }
 
-static void test_slots_page_chord_or_pages_only(void)
+static void test_slots_page_chord_or_none(void)
 {
     int page, found_eat = 0, found_open = 0, found_pickup_chord = 0;
 
@@ -630,7 +664,7 @@ static void test_slots_page_chord_or_pages_only(void)
             if (strcmp(rad.slots[i].label, "Eat") == 0)
                 found_eat = strcmp(rad.slots[i].chord, "L1+Square") == 0;
             if (strcmp(rad.slots[i].label, "Open") == 0)
-                found_open = strcmp(rad.slots[i].chord, "pages only") == 0;
+                found_open = rad.slots[i].chord[0] == '\0';
             if (strcmp(rad.slots[i].label, "Fire") == 0)
                 found_pickup_chord = strcmp(rad.slots[i].chord, "R2") == 0;
         }
@@ -644,22 +678,63 @@ static void test_slots_page_chord_or_pages_only(void)
 
 static void test_slots_question_ynq(void)
 {
-    CHECK(ps5_pad_slots_question("ynq", 'n', &rad) == 0);
-    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'y');
-    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Yes") == 0);
-    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'n');
-    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "No") == 0);
-    CHECK(rad.slots[PS5_PAD_CROSS].key == 'q');
-    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Quit") == 0);
+    CHECK(ps5_pad_slots_question("Really?", "ynq", 'n', &rad) == 0);
+    CHECK(rad.slots[PS5_PAD_CROSS].key == 'y');
+    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Yes") == 0);
+    CHECK(rad.slots[PS5_PAD_CIRCLE].key == 'n');
+    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].label, "No") == 0);
+    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'q');
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "Quit") == 0);
     CHECK(slots_used(&rad) == 3);
     CHECK(rad.default_key == 'n');
+}
+
+/* The prompt's own words label the buttons: "Recover [r]" -> Recover. */
+static void test_slots_question_prompt_words(void)
+{
+    CHECK(ps5_pad_slots_question(
+              "Old game in progress.  Destroy [y], Recover [r], or "
+              "Cancel [n]? [ynr] (n)",
+              "ynr", 'n', &rad) == 0);
+    CHECK(rad.slots[PS5_PAD_CROSS].key == 'y');
+    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Destroy") == 0);
+    CHECK(rad.slots[PS5_PAD_CIRCLE].key == 'n');
+    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].label, "Cancel") == 0);
+    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'r');
+    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Recover") == 0);
+    CHECK(!rad.slots[PS5_PAD_SQUARE].used);
+    CHECK(ps5_pad_slots_question(NULL, "yn", 'n', &rad) == 0);
+    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Yes") == 0);
+    /* a keeps Triangle even when another answer comes first */
+    CHECK(ps5_pad_slots_question(NULL, "rya", 'y', &rad) == 0);
+    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'a');
+    CHECK(rad.slots[PS5_PAD_UP].key == 'r');
+    CHECK(!rad.slots[PS5_PAD_CIRCLE].used); /* no n: Circle cancels */
+}
+
+static void test_slots_prompt_choices(void)
+{
+    char c[9];
+
+    CHECK(ps5_pad_slots_prompt_choices("Shall I pick a character for you? "
+                                       "[ynaq] ", c, sizeof c) == 0);
+    CHECK(strcmp(c, "ynaq") == 0);
+    CHECK(ps5_pad_slots_prompt_choices("Wield what? [- ab or ?*]", c,
+                                       sizeof c) == -1);
+    CHECK(ps5_pad_slots_prompt_choices("Pick [y] or else", c, sizeof c)
+          == -1);
+    CHECK(ps5_pad_slots_prompt_choices("Too many [abcdefghi]", c, sizeof c)
+          == -1);
+    CHECK(ps5_pad_slots_prompt_choices("In what direction?", c, sizeof c)
+          == -1);
+    CHECK(ps5_pad_slots_prompt_choices(NULL, c, sizeof c) == -1);
 }
 
 static void test_slots_question_skips_hash(void)
 {
     int i;
 
-    CHECK(ps5_pad_slots_question("yn#q\033", 'y', &rad) == 0);
+    CHECK(ps5_pad_slots_question(NULL, "yn#q\033", 'y', &rad) == 0);
     CHECK(slots_used(&rad) == 3);
     for (i = 0; i < PS5_PAD_SLOTS; i++)
         if (rad.slots[i].used)
@@ -668,8 +743,8 @@ static void test_slots_question_skips_hash(void)
 
 static void test_slots_question_too_many(void)
 {
-    CHECK(ps5_pad_slots_question("abcdefghi", 'a', &rad) == -1);
-    CHECK(ps5_pad_slots_question("abcdefgh", 'a', &rad) == 0);
+    CHECK(ps5_pad_slots_question(NULL, "abcdefghi", 'a', &rad) == -1);
+    CHECK(ps5_pad_slots_question(NULL, "abcdefgh", 'a', &rad) == 0);
 }
 
 static void test_slots_menu_limit(void)
@@ -847,6 +922,7 @@ static const struct test_case cases[] = {
     CASE(test_chord_layer_tap_fires_nothing),
     CASE(test_chord_release_aimed),
     CASE(test_chord_release_after_shortcut),
+    CASE(test_chord_cross_picks_aimed_slice),
     CASE(test_chord_radial_delay),
     CASE(test_chord_layers_disabled),
     CASE(test_chord_repeat),
@@ -860,8 +936,10 @@ static const struct test_case cases[] = {
     CASE(test_context_pop_mismatch),
     CASE(test_context_overflow),
     CASE(test_slots_layer_l1),
-    CASE(test_slots_page_chord_or_pages_only),
+    CASE(test_slots_page_chord_or_none),
     CASE(test_slots_question_ynq),
+    CASE(test_slots_question_prompt_words),
+    CASE(test_slots_prompt_choices),
     CASE(test_slots_question_skips_hash),
     CASE(test_slots_question_too_many),
     CASE(test_slots_menu_limit),

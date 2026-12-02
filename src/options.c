@@ -379,6 +379,10 @@ staticfn void all_options_conds(strbuf_t *);
 staticfn void all_options_menucolors(strbuf_t *);
 staticfn void all_options_msgtypes(strbuf_t *);
 staticfn void all_options_apes(strbuf_t *);
+#ifdef PS5_NATIVE
+staticfn void ps5_options_snapshot(strbuf_t *);
+staticfn void ps5_options_session_end(strbuf_t *);
+#endif
 #ifdef CHANGE_COLOR
 staticfn void all_options_palette(strbuf_t *);
 #endif
@@ -8752,6 +8756,9 @@ doset_simple(void)
 {
     int pickedone = 0;
     boolean flush = FALSE;
+#ifdef PS5_NATIVE
+    strbuf_t ps5_before;
+#endif
 
     if (iflags.menu_requested) {
         /* doset() checks for 'm' and calls doset_simple(); clear the
@@ -8761,6 +8768,9 @@ doset_simple(void)
     }
 
     go.opt_phase = play_opt;
+#ifdef PS5_NATIVE
+    ps5_options_snapshot(&ps5_before);
+#endif
     /* select and change one option at a time, then reprocess the menu
        with updated settings to offer chance for further change */
     give_opt_msg = FALSE;
@@ -8775,6 +8785,9 @@ doset_simple(void)
         }
     } while (pickedone > 0);
     give_opt_msg = TRUE;
+#ifdef PS5_NATIVE
+    ps5_options_session_end(&ps5_before);
+#endif
     return ECMD_OK;
 }
 
@@ -8813,6 +8826,9 @@ doset(void) /* changing options via menu by Per Liboriussen */
     int indexoffset, startpass, endpass;
     boolean gavehelp = FALSE, skiphelp = !iflags.cmdassist;
     int clr = NO_COLOR;
+#ifdef PS5_NATIVE
+    strbuf_t ps5_before;
+#endif
 
     if (iflags.menu_requested) {
         /* doset_simple() checks for 'm' and calls doset(); clear the
@@ -8822,6 +8838,9 @@ doset(void) /* changing options via menu by Per Liboriussen */
     }
 
     go.opt_phase = play_opt;
+#ifdef PS5_NATIVE
+    ps5_options_snapshot(&ps5_before);
+#endif
     /* if we offer '?' as a choice and it is the only thing chosen,
        we'll end up coming back here after showing the explanatory text */
  rerun:
@@ -9016,6 +9035,9 @@ doset(void) /* changing options via menu by Per Liboriussen */
     }
 
     reset_needed_visuals();
+#ifdef PS5_NATIVE
+    ps5_options_session_end(&ps5_before);
+#endif
     return ECMD_OK;
 }
 
@@ -9717,6 +9739,62 @@ all_options_palette(strbuf_t *sbuf)
     }
 }
 #endif /* CHANGE_COLOR */
+
+#ifdef PS5_NATIVE
+/* The native PS5 title keeps the player's option changes in a file of its
+   own (sys/ps5/userrc/userrc.h): every option that can be changed in game,
+   one line each whatever its value (unlike all_options_strbuf(), which
+   skips values equal to the default), then the rule lists, so a before
+   and after pair shows exactly what one options-menu session changed. */
+staticfn void
+ps5_options_snapshot(strbuf_t *sbuf)
+{
+    const char *name;
+    char tmp[BUFSZ];
+    char *val;
+    boolean *bool_p;
+    int i;
+
+    strbuf_init(sbuf);
+    for (i = 0; (name = allopt[i].name) != 0; i++) {
+        /* crash_*: bug-report web form fields, no use on a console, and
+           crash_urlmax's default (-1) is not a value the file accepts */
+        if (allopt[i].setwhere != set_in_game || !strncmp(name, "crash_", 6))
+            continue;
+        if (allopt[i].opttyp == BoolOpt) {
+            bool_p = allopt[i].addr;
+            if (!bool_p || bool_p == &flags.female)
+                continue;
+            Sprintf(tmp, "OPTIONS=%s%s\n", *bool_p ? "" : "!", name);
+            strbuf_append(sbuf, tmp);
+        } else if (allopt[i].opttyp == CompOpt
+                   && (val = get_option_value(name, TRUE)) != 0) {
+            Snprintf(tmp, sizeof tmp - 1, "OPTIONS=%s:%s", name, val);
+            Strcat(tmp, "\n");
+            strbuf_append(sbuf, tmp);
+        }
+    }
+    all_options_menucolors(sbuf);
+    all_options_msgtypes(sbuf);
+    all_options_apes(sbuf);
+#ifdef STATUS_HILITES
+    all_options_statushilites(sbuf);
+#endif
+}
+
+/* After an options-menu session: hand both snapshots to the title, which
+   folds the difference into the player's file (sys/ps5/ps5main.c). */
+staticfn void
+ps5_options_session_end(strbuf_t *before)
+{
+    strbuf_t after;
+
+    ps5_options_snapshot(&after);
+    ps5_options_changed(before->str, after.str);
+    strbuf_empty(&after);
+    strbuf_empty(before);
+}
+#endif /* PS5_NATIVE */
 
 /* return strbuf of all options, to write to file */
 void
