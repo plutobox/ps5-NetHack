@@ -1059,6 +1059,46 @@ enum { IME_STATUS_NONE, IME_STATUS_RUNNING, IME_STATUS_FINISHED };
  * opens over the game and returns the text typed. */
 int sceKernelLoadStartModule(const char *path, size_t argc, const void *argv,
                              uint32_t flags, void *option, int *result);
+
+/* GnollHack's own C# (GHRadial*, GHGamepadAimStepper), compiled ahead of
+ * time and linked into the eboot as one object when the package is built
+ * with GNOLLHACK_MANAGED_OBJECT (experiments/gnollhack-radial/ps5), which
+ * also defines GNOLLHACK_MANAGED here.  The console refuses to load a module
+ * a title ships (0x80020016, 2026-12-03), so linking it in is the only way
+ * to run it.  Verified on a PS5 (2026-12-03): the five samples pass. */
+#ifdef GNOLLHACK_MANAGED
+extern int nh_radial_probe(double x, double y);
+extern int nh_gamepad_aim(int op, int value, uint32_t now);
+#endif
+
+static void probe_managed_radial(void)
+{
+#ifdef GNOLLHACK_MANAGED
+    static const double samples[][2] = {
+        { 0, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 }
+    };
+    static const int expected[] = { -1, 0, 2, 4, 6 };
+    int result;
+    unsigned int i;
+
+    printf("GnollHack managed radial: linked in, first call\n");
+    fflush(stdout);
+    for (i = 0; i < sizeof expected / sizeof expected[0]; ++i) {
+        result = nh_radial_probe(samples[i][0], samples[i][1]);
+        if (result != expected[i]) {
+            printf("GnollHack managed radial: sample %u returned %d, expected %d\n",
+                   i, result, expected[i]);
+            return;
+        }
+    }
+    printf("GnollHack managed radial: PASS (5 samples)\n");
+#ifdef PS5_CONTROLLER
+    ps5_pad_set_aim_backend(nh_gamepad_aim);
+    printf("GnollHack gamepad: Aim and Confirm backend registered\n");
+#endif
+#endif /* GNOLLHACK_MANAGED */
+}
+
 /* A title's sandbox shows the system libraries under /<random word>/ */
 const char *sceKernelGetFsSandboxRandomWord(void);
 
@@ -1524,6 +1564,7 @@ int main(int argc, char **argv)
         dup2(fileno(stdout), fileno(stderr));
     }
     printf("NetHack starting\n");
+    probe_managed_radial();
 
     SDL_SetMainReady();
     setup_playground();

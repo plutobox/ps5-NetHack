@@ -18,6 +18,12 @@ name: PS5 native title
 #
 # A release's only asset is the zip, as the catalog requires, and an existing
 # release is never changed: a listed asset's sha256 must not change.
+#
+# Every run also tests the controller module on the host against upstream
+# GnollHack's own C# (its Linux build), and builds the GnollHack title
+# (`make gnollhack`: GnollHack's radial and Aim and Confirm linked into the
+# eboot, its own title ID) as a separate artifact. Releases carry only the
+# regular title.
 on:
   push:
     branches: [ps5]
@@ -53,6 +59,16 @@ jobs:
       # mihawk-99's fork of the payload SDK: its platform layer supplies the
       # C library functions a title lacks or is refused.
       PS5_PLATFORM_REV: e105cf6f25801d9e9981812a89a3b74021d2d2a2
+      # SharpProspero: its compat layer runs .NET's NativeAOT runtime on the
+      # console, for the GnollHack title (sys/ps5/experiments/gnollhack-radial).
+      SHARPPROSPERO_REV: 5dfdb4b0b166e83dc9ae275001afb695f12c7174
+      SHARPPROSPERO_ROOT: /home/runner/SharpProspero
+      # Makefile.native's defaults name a developer's machine; these are the
+      # runner's. The SDL2 below is built with the PS5 audio driver.
+      PS5_SDL2_PREFIX: /home/runner/ps5-opengl/build/sdl-native/sdk
+      # The GnollHack title's own ID (Makefile.native's default), beside the
+      # regular one.
+      GNOLLHACK_TITLE_ID: PPSA92971
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -64,9 +80,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential ccache clang-18 cmake curl git libclang-rt-18-dev \
-            lld-18 llvm-18 make ninja-build pkg-config python3 tar unzip \
-            wget zip
+            build-essential ccache clang clang-18 cmake curl git \
+            libclang-rt-18-dev libsdl2-dev lld-18 llvm-18 make ninja-build \
+            pkg-config python3 tar unzip wget zip zlib1g-dev
+
+      - name: Install .NET
+        # 8: GnollHack's C# as a Linux library, for the host tests. 10: the
+        # SDK SharpProspero is tested with, for the GnollHack title. PowerShell
+        # (SharpProspero's build script) comes with the runner.
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.404
 
       - name: Choose the version
         # sce_sys/param.json is the committed copy the catalog reads; the
@@ -134,6 +160,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/ps5-opengl-sdk-$PS5_OPENGL_SDK_VERSION.tar.gz" -C "$HOME/ps5-opengl-sdk"
 
           fetch_rev ps5-payload-dev/SDL "$SDL_REV" "$RUNNER_TEMP/SDL"
+          fetch_rev SvenGDK/SharpProspero "$SHARPPROSPERO_REV" "$SHARPPROSPERO_ROOT"
 
       - name: Build SDL2 for the native title
         working-directory: /home/runner/ps5-opengl
@@ -158,8 +185,7 @@ jobs:
       - name: Build and package the title
         working-directory: sys/ps5
         run: |
-          make -f Makefile.native -j"$(nproc)"
-          bash package-native.sh --build
+          make -f Makefile.native -j"$(nproc)" package
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp "build-ps5/app/dist/$TITLE_ID.zip" "$GITHUB_WORKSPACE/dist/"
           (cd "$GITHUB_WORKSPACE/dist" && sha256sum "$TITLE_ID.zip" | tee SHA256SUMS)
@@ -169,6 +195,35 @@ jobs:
         with:
           name: ${{ env.TITLE_ID }}-${{ env.CONTENT_VERSION }}
           path: dist/
+
+      - name: Fetch GnollHack's sources
+        # The nine files the build uses, at the pinned commit; .gitmodules
+        # keeps a plain submodule update away from the rest of GnollHack.
+        run: bash sys/ps5/experiments/gnollhack-radial/fetch-gnollhack.sh
+
+      - name: Test the controller module
+        # The pad module on the host, with Aim and Confirm run by upstream
+        # GnollHack's own stepper (its Linux build) rather than skipped.
+        working-directory: sys/ps5/experiments/gnollhack-radial
+        run: |
+          dotnet publish -c Release -r linux-x64 --nologo
+          GNOLLHACK_GAMEPAD_LIBRARY="$PWD/bin/Release/net8.0/linux-x64/publish/RadialProbe.so" \
+            make -C ../../pad test
+
+      - name: Build the GnollHack title
+        # After the regular title's zip is copied out: this package step
+        # rebuilds build-ps5/app from scratch.
+        working-directory: sys/ps5
+        run: |
+          make -f Makefile.native gnollhack
+          mkdir -p "$GITHUB_WORKSPACE/dist-gnollhack"
+          cp "build-ps5/app/dist/$GNOLLHACK_TITLE_ID.zip" "$GITHUB_WORKSPACE/dist-gnollhack/"
+
+      - name: Upload the GnollHack title
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.GNOLLHACK_TITLE_ID }}-gnollhack-${{ env.CONTENT_VERSION }}
+          path: dist-gnollhack/
 
       - name: Write release notes
         if: env.RELEASE_TAG != ''

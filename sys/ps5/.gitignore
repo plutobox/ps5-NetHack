@@ -4,3 +4,8 @@ gen/
 pkg/
 nethack.elf
 *.log
+# native title build output (Makefile.native, package-native.sh)
+build-ps5/
+obj-native/
+.deps/
+nethack-native.objs

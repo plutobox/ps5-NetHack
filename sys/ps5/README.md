@@ -15,6 +15,23 @@ backend**.
 
 ### Playing with the DualSense
 
+**The reference is GnollHack's
+[gamepad controls](https://github.com/hyvanmielenpelit/GnollHack/blob/734245aaf95d323cf73b1bd84cfe6a9c5c66aa32/DEVEL/gamepad_controls.md#control-scheme).**
+This port aims to mirror them as closely as possible: the same buttons, layers,
+radials, timings and menu behaviour, and, where it can, GnollHack's own code.
+The GnollHack build (`make -f Makefile.native gnollhack`) links GnollHack's
+own C# into the title
+([experiments/gnollhack-radial](experiments/gnollhack-radial/README.md)): its
+Aim and Confirm stepper drives play, and its radial selection passes a
+self-test at start, though the radials in play are still this port's own.
+Where this port still differs from GnollHack's scheme, the difference is
+something to fix, unless the console forces it: the Create button, for
+instance, is reserved for captures.
+
+GnollHack names buttons after the Steam Deck. On the DualSense, A, B, X and Y
+are ✕, ○, □ and △, L1/R1 and L2/R2 keep their names, Menu is Options, and View
+has no equivalent because Create is reserved.
+
 The controls follow three projects that had already solved gamepad NetHack:
 [GnollHack](https://github.com/hyvanmielenpelit/GnollHack) (shoulder
 layers, radials, menus, picking a spot),

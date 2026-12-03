@@ -19,6 +19,7 @@
 #   PS5_SDL2_PREFIX      SDL2 built by ps5-opengl's integration/SDL2/build.py
 #   PS5_PACBREW_PREFIX   the boilerplate's PacBrew ports (user/homebrew)
 #   PS5_PLATFORM_LIB     libps5platform.a from mihawk-99/PS5_PayloadSDK
+#   GNOLLHACK_MANAGED_OBJECT  optional: GnollHack's C# linked in (make gnollhack)
 #   TITLE_ID, TITLE_NAME, CONTENT_VERSION (default: ../../sce_sys/param.json)
 set -euo pipefail
 
@@ -100,6 +101,12 @@ for path in "${libraries[@]}"; do
     [[ -f $path ]] || die "missing link input: $path"
 done
 mapfile -t objects < "$ps5dir/nethack-native.objs"
+# GnollHack's C# radial and aim stepper, compiled ahead of time into one
+# object (experiments/gnollhack-radial/ps5/link-object.sh). Linked like the
+# game's own objects, so its imports get the same platform bindings.
+if [[ -n ${GNOLLHACK_MANAGED_OBJECT:-} ]]; then
+    objects+=("$GNOLLHACK_MANAGED_OBJECT")
+fi
 for object in "${objects[@]}"; do
     [[ -f $object ]] || die "missing object: $object"
 done
@@ -156,6 +163,30 @@ wraps+=" --wrap=open"
 
 # As in ps5-opengl's folder.py: a bounded heap, prebuilt dependencies, and
 # the app heap's allocator wrappers.
+# The GnollHack object brings thread-locals (the .NET runtime's). The
+# converter (sce_module_writer.cpp) writes .tdata/.tbss as the eboot's TLS
+# segment, aligned to at least 32, but lld can only lay out thread-pointer
+# offsets against a PT_TLS header, which the link script lacks: give it one,
+# at the converter's alignment, so both agree on every offset.
+if [[ -n ${GNOLLHACK_MANAGED_OBJECT:-} ]]; then
+    replace_once "$out/tooling/native/ps5-pie-base.ld" \
+        '    dynamic PT_DYNAMIC FLAGS (0x6);' \
+        '    dynamic PT_DYNAMIC FLAGS (0x6);
+    tls PT_TLS;'
+    replace_once "$out/tooling/native/ps5-pie-base.ld" \
+        '    .tdata : { *(.tdata .tdata.*) } : data
+    .tbss : { *(.tbss .tbss.*) } : data' \
+        '    .tdata : ALIGN(32) { *(.tdata .tdata.*) } : data : tls
+    .tbss : { *(.tbss .tbss.*) } : data : tls'
+    # The runtime's module table (found through __start___modules) is
+    # written at relocation. Left to lld it lands among the RELRO sections,
+    # which the converter does not count as RELRO, so it takes the room the
+    # process parameters need: keep it with the writable data.
+    replace_once "$out/tooling/native/ps5-pie-base.ld" \
+        '    .data : { *(.data .data.*) } : data' \
+        '    .data : { *(.data .data.*) } : data
+    __modules : { KEEP(*(__modules)) } : data'
+fi
 replace_once "$out/tooling/native/sce_module_writer.cpp" \
     'write_u64(result.data, result.heap_size, std::numeric_limits<std::uint64_t>::max());' \
     'write_u64(result.data, result.heap_size, 0x10000000ULL);'
@@ -230,6 +261,10 @@ EOF
 
 echo "Prepared $out ($title_id)"
 if [[ ${1:-} == --build ]]; then
+    rm -f "$out/root/GNOLLHACK-LICENSE.md"
+    if [[ -n ${GNOLLHACK_MANAGED_OBJECT:-} ]]; then
+        cp "$nh/submodules/gnollhack/LICENSE.md" "$out/root/GNOLLHACK-LICENSE.md"
+    fi
     (cd "$out" &&
      env APP_STATIC_ARCHIVES=vendor/libnethack.a APP_DEFINITIONS= APP_INCLUDE_PATHS= \
         PACBREW_PACKAGES= PACBREW_INCLUDE_PATHS= PACBREW_STATIC_ARCHIVES= \

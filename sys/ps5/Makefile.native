@@ -6,6 +6,8 @@
 #                                         (bash package-native.sh --build)
 #   make -f Makefile.native deploy     -> FTP that folder to the console's
 #                                         /data/homebrew/<TITLE_ID>/
+#   make -f Makefile.native gnollhack  -> the same, with GnollHack's C#
+#                                         linked in (PPSA92971; gnollhack-deploy)
 #
 # It uses ps5-native-app-boilerplate's compiler, ps5-opengl's SDL2 (an OpenGL
 # window, presented by ps5main.c), the boilerplate's PacBrew zlib and
@@ -20,8 +22,18 @@ NHHOST   ?= $(PS5DIR)/deps/nethack-host
 PS5_NATIVE_TEMPLATE ?= $(HOME)/ps5-native-app-boilerplate
 PS5_NATIVE_SDK      ?= $(PS5_NATIVE_TEMPLATE)/.deps/native/ps5-payload-sdk
 PS5_PACBREW_PREFIX  ?= $(PS5_NATIVE_TEMPLATE)/.deps/pacbrew/v0.40.2/sysroot/user/homebrew
-PS5_SDL2_PREFIX     ?= $(HOME)/ps5-opengl/build/sdl-native/sdk
+# SDL2 built with the PS5 AudioOut driver (ps5audio.c refuses one without).
+PS5_SDL2_PREFIX     ?= $(HOME)/ps5-opengl-audio/build/sdl-native/sdk
 PS5_OPENGL_PREFIX   ?= $(HOME)/ps5-opengl-sdk/ps5-opengl-sdk-1.0.2/sdk
+# The boilerplate's link wrapper takes ld.lld from llvm-config's bindir; the
+# host's default LLVM (20) ships no ld.lld.
+LLVM_CONFIG         ?= /usr/lib/llvm-18/bin/llvm-config
+# SharpProspero (pinned at 5dfdb4b0b166e83dc9ae275001afb695f12c7174) and
+# the .NET SDK and PowerShell its build runs on, for `make gnollhack`.
+SHARPPROSPERO_ROOT  ?= $(HOME)/projects/SharpProspero
+SHARPPROSPERO_TOOLS ?= $(HOME)/projects/SharpProspero-tools
+# package-native.sh reads these from the environment.
+export PS5_SDL2_PREFIX PS5_OPENGL_PREFIX LLVM_CONFIG
 
 CC := env PS5_PAYLOAD_SDK=$(PS5_NATIVE_SDK) sh $(PS5_NATIVE_TEMPLATE)/tooling/prospero-clang18
 
@@ -86,18 +98,31 @@ PDCSDLSRC := pdcclip pdcdisp pdcgetsc pdckbd pdcscrn pdcsetsc pdcutil
 # glue and the NetHack-facing file.
 PADPURE := pad_bindings pad_stick pad_chord pad_context pad_slots pad_dispatch
 
+# GnollHack's C# (radial, aim stepper) linked in as one object
+# (experiments/gnollhack-radial/ps5/link-object.sh). ps5main.c calls it only
+# when built with GNOLLHACK_MANAGED, as a separate object so that switching
+# between the two builds never reuses the other's.
+GNOLLHACK_MANAGED_OBJECT ?=
+PS5MAIN := $(OUT)/ps5main.o
+ifneq ($(GNOLLHACK_MANAGED_OBJECT),)
+PS5MAIN := $(OUT)/ps5main-gnollhack.o
+endif
+
 OBJS := $(addprefix $(OUT)/nh/,$(addsuffix .o,$(NHSRC_SRC) $(NHSRC_SHARE) \
           $(NHSRC_UNIX) $(NHSRC_CURS) $(NHSRC_TILES))) \
         $(addprefix $(OUT)/lua/,$(addsuffix .o,$(LUASRC))) \
         $(addprefix $(OUT)/pdc/,$(addsuffix .o,$(PDCSRC) $(PDCSDLSRC))) \
         $(addprefix $(OUT)/pad/,$(addsuffix .o,$(PADPURE))) \
-        $(OUT)/pad/pad.o $(OUT)/pad/pad_draw.o $(OUT)/pad/pad_nethack.o \
-        $(OUT)/userrc/userrc.o $(OUT)/ps5main.o $(OUT)/ps5audio.o
+        $(OUT)/pad/pad.o $(OUT)/gamepad/libroguelike-gamepad.a $(OUT)/pad/pad_draw.o $(OUT)/pad/pad_nethack.o \
+        $(OUT)/userrc/userrc.o $(PS5MAIN) $(OUT)/ps5audio.o
 
 all: nethack-native.objs
 
 # Every object is linked by package-native.sh.
-nethack-native.objs: $(OBJS)
+.PHONY: force-object-list
+force-object-list:
+
+nethack-native.objs: $(OBJS) force-object-list
 	@printf '%s\n' $(OBJS) > $@
 
 $(filter $(OUT)/nh/%,$(OBJS)): $(PS5DIR)/Makefile.native
@@ -185,14 +210,35 @@ $(OUT)/ps5main.o: $(PS5DIR)/ps5main.c $(PS5DIR)/userrc/userrc.h $(PS5DIR)/ps5_ma
 	    -I$(PDC)/common -I$(PAD) -I$(PS5DIR)/userrc $(SDLINC) \
 	    -isystem $(PS5_OPENGL_PREFIX)/include -c -o $@ $<
 
+$(OUT)/ps5main-gnollhack.o: $(PS5DIR)/ps5main.c $(PS5DIR)/userrc/userrc.h $(PS5DIR)/ps5_marquee.h
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -Wall -DSDL_MAIN_HANDLED -DPS5_CONTROLLER -DGNOLLHACK_MANAGED $(EXTRA) \
+	    -I$(PDC)/common -I$(PAD) -I$(PS5DIR)/userrc $(SDLINC) \
+	    -isystem $(PS5_OPENGL_PREFIX)/include -c -o $@ $<
+
+$(OUT)/gamepad/shoulders.o: $(PS5DIR)/gamepad/shoulders.c $(PS5DIR)/gamepad/shoulders.h
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -Wall -Wextra -c -o $@ $<
+
+$(OUT)/gamepad/menu-focus.o: $(PS5DIR)/gamepad/menu-focus.c $(PS5DIR)/gamepad/menu-focus.h
+	@mkdir -p $(@D)
+	$(CC) $(BASEFLAGS) -Wall -Wextra -c -o $@ $<
+
+$(OUT)/nh/cursdial.o: $(PS5DIR)/gamepad/menu-focus.h
+
+$(OUT)/gamepad/libroguelike-gamepad.a: $(OUT)/gamepad/shoulders.o $(OUT)/gamepad/menu-focus.o $(PS5DIR)/Makefile.native
+	rm -f $@
+	ar rcs $@ $(filter %.o,$^)
+
+$(OUT)/pad/pad.o: $(PS5DIR)/gamepad/shoulders.h
+
 $(OUT)/ps5audio.o: $(PS5DIR)/ps5audio.c $(OUT)/gen/date.h $(PS5DIR)/Makefile.native
 	@mkdir -p $(@D)
 	$(CC) $(BASEFLAGS) $(NHDEFS) $(NHINC) $(SDLINC) -Wall -c -o $@ $<
 
-# The title folder, linked.  Pass LLVM_CONFIG (and PATH) through when the
-# boilerplate's LLVM 18 tools are not installed.
+# The title folder, linked (LLVM_CONFIG, above, names the LLVM tools).
 package: nethack-native.objs
-	bash $(PS5DIR)/package-native.sh --build
+	GNOLLHACK_MANAGED_OBJECT=$(GNOLLHACK_MANAGED_OBJECT) bash $(PS5DIR)/package-native.sh --build
 
 # Upload the packaged folder with PS5_Vulkan's deploy tool: the console's
 # address comes from PS5_Vulkan's ignored .env (or PS5_HOST and friends).
@@ -210,7 +256,44 @@ deploy:
 	    { echo "deploy: no $(TITLE_DIR)/eboot.bin; run make -f Makefile.native package" >&2; exit 1; }
 	python3 $(PS5_VULKAN)/tools/deploy-title-folder.py $(TITLE_DIR) $(DEPLOY_FLAGS)
 
+# GnollHack's own C# (radial, Aim and Confirm) linked into the title
+# (experiments/gnollhack-radial/README.md):
+#   make -f Makefile.native gnollhack          -> object, then the title
+#   make -f Makefile.native gnollhack-deploy   -> upload that title
+# SHARPPROSPERO_ROOT and SHARPPROSPERO_TOOLS (dotnet/, pwsh/; else PATH) are set above;
+# clang comes from PATH. The title has its own id, so it installs beside the
+# regular one.
+GNOLLHACK_PS5        := $(PS5DIR)/experiments/gnollhack-radial/ps5
+GNOLLHACK_OBJECT     := $(GNOLLHACK_PS5)/out/libghmanaged.o
+GNOLLHACK_TITLE_ID   ?= PPSA92971
+GNOLLHACK_TITLE_NAME ?= GnollHack Library Probe
+# The libc.prx a regular package build leaves; the C# build expects one.
+PROSPERO_MODULES     ?= $(PS5DIR)/build-ps5/app/runtime
+
+gnollhack-object:
+	@test -d "$(SHARPPROSPERO_ROOT)/tools" || \
+	    { echo "gnollhack: no SharpProspero checkout at $(SHARPPROSPERO_ROOT); set SHARPPROSPERO_ROOT" >&2; exit 1; }
+	@PATH="$(SHARPPROSPERO_TOOLS)/dotnet:$(SHARPPROSPERO_TOOLS)/pwsh:$$PATH"; \
+	    command -v dotnet >/dev/null && command -v pwsh >/dev/null || \
+	    { echo "gnollhack: no dotnet and pwsh in $(SHARPPROSPERO_TOOLS) or on PATH; set SHARPPROSPERO_TOOLS" >&2; exit 1; }
+	@test -f "$(PROSPERO_MODULES)/libc.prx" || \
+	    { echo "gnollhack: no libc.prx in $(PROSPERO_MODULES); run make -f Makefile.native package once, or set PROSPERO_MODULES" >&2; exit 1; }
+	bash $(PS5DIR)/experiments/gnollhack-radial/fetch-gnollhack.sh
+	PATH="$(SHARPPROSPERO_TOOLS)/dotnet:$(SHARPPROSPERO_TOOLS)/pwsh:$$PATH" \
+	    SHARPPROSPERO_ROOT="$(SHARPPROSPERO_ROOT)" PROSPERO_MODULES="$(PROSPERO_MODULES)" \
+	    bash $(GNOLLHACK_PS5)/build.sh
+	PATH="$(SHARPPROSPERO_TOOLS)/dotnet:$$PATH" SHARPPROSPERO_ROOT="$(SHARPPROSPERO_ROOT)" \
+	    LLVM_BINDIR="$$($(LLVM_CONFIG) --bindir)" \
+	    bash $(GNOLLHACK_PS5)/link-object.sh $(GNOLLHACK_OBJECT)
+
+gnollhack: gnollhack-object
+	TITLE_ID=$(GNOLLHACK_TITLE_ID) TITLE_NAME="$(GNOLLHACK_TITLE_NAME)" \
+	    $(MAKE) -f $(PS5DIR)/Makefile.native package GNOLLHACK_MANAGED_OBJECT=$(GNOLLHACK_OBJECT)
+
+gnollhack-deploy:
+	$(MAKE) -f $(PS5DIR)/Makefile.native deploy TITLE_ID=$(GNOLLHACK_TITLE_ID)
+
 clean:
 	rm -rf $(OUT) nethack-native.objs build-ps5
 
-.PHONY: all package deploy clean
+.PHONY: all package deploy clean gnollhack gnollhack-object gnollhack-deploy

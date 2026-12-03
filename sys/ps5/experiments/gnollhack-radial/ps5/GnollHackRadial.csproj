@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SharpProsperoRoot Condition="'$(SharpProsperoRoot)' == ''">$(SHARPPROSPERO_ROOT)</SharpProsperoRoot>
+  </PropertyGroup>
+  <Import Project="$(SharpProsperoRoot)/build/Prospero.App.props" />
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ProsperoModuleKind>Prx</ProsperoModuleKind>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../RadialProbe.cs" />
+    <Compile Include="../GamepadAim.cs" />
+    <ProsperoExportSymbol Include="nh_gamepad_aim" />
+    <ProsperoExportSymbol Include="nh_radial_probe" />
+    <ProsperoRuntimeObject Include="$(MSBuildProjectDirectory)/obj/ps5-compat/runtime-compat.o" />
+    <ProsperoUserStubLibrary Include="$(MSBuildProjectDirectory)/obj/ps5-compat/stdio.a" />
+    <ProjectReference Include="$(SharpProsperoRoot)/src/SharpProspero/SharpProspero.csproj" />
+  </ItemGroup>
+  <Import Project="../GnollHackSources.props" />
+  <Import Project="$(SharpProsperoRoot)/build/Prospero.App.targets" />
+</Project>

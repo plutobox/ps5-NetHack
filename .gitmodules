@@ -4,3 +4,8 @@
 [submodule "submodules/pdcursesmod"]
 	path = submodules/pdcursesmod
 	url = https://github.com/Bill-Gray/PDCursesMod.git
+[submodule "submodules/gnollhack"]
+	path = submodules/gnollhack
+	url = https://github.com/hyvanmielenpelit/GnollHack.git
+	shallow = true
+	update = none

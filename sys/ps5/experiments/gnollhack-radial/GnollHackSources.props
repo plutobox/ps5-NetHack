@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <GnollHackRoot Condition="'$(GnollHackRoot)' == ''">$(MSBuildThisFileDirectory)../../../../submodules/gnollhack</GnollHackRoot>
+    <GnollHackShared>$(GnollHackRoot)/win/win32/xpl/GnollHackX/GnollHackX</GnollHackShared>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(GnollHackShared)/Gamepad/GHGamepadTypes.cs" />
+    <Compile Include="$(GnollHackShared)/Gamepad/GHGamepadAimStepper.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialGeometry.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialMenuModel.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialMenuState.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialSelector.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialSlotAssigner.cs" />
+    <Compile Include="$(GnollHackShared)/Radial/GHRadialTuning.cs" />
+  </ItemGroup>
+</Project>
