@@ -12,7 +12,8 @@
 #include "cursdial.h"
 #include "func_tab.h"
 #ifdef PS5_CONTROLLER
-#include "pad_hooks.h" /* sys/ps5/pad: the DualSense */
+#include "pad_hooks.h"
+#include "gamepad/menu-focus.h" /* sys/ps5/pad: the DualSense */
 #endif
 #ifdef PS5_NATIVE
 #include "ps5_marquee.h"
@@ -2188,70 +2189,44 @@ ps5_menu_selectable(const nhmenu_item *item)
     return item->identifier.a_void != NULL;
 }
 
-static boolean
-ps5_menu_heading(const nhmenu_item *item)
+static void *
+ps5_menu_adjacent(void *row, int direction)
 {
+    nhmenu_item *item = row;
+
+    return direction > 0 ? item->next_item : item->prev_item;
+}
+
+static int
+ps5_menu_focusable(const void *row)
+{
+    return ps5_menu_selectable(row);
+}
+
+static int
+ps5_menu_heading(const void *row)
+{
+    const nhmenu_item *item = row;
+
     return !ps5_menu_selectable(item) && item->str && *item->str;
 }
+
+static int
+ps5_menu_page(const void *row)
+{
+    const nhmenu_item *item = row;
+
+    return item->page_num;
+}
+
+static const struct gp_menu_rows ps5_menu_rows = {
+    ps5_menu_adjacent, ps5_menu_focusable, ps5_menu_heading, ps5_menu_page
+};
 
 static nhmenu_item *
 ps5_menu_first_on(nhmenu *menu, int page)
 {
-    nhmenu_item *item;
-
-    for (item = menu->entries; item; item = item->next_item)
-        if (ps5_menu_selectable(item) && (!page || item->page_num == page))
-            return item;
-    return NULL;
-}
-
-static nhmenu_item *
-ps5_menu_last(nhmenu *menu)
-{
-    nhmenu_item *item, *last = NULL;
-
-    for (item = menu->entries; item; item = item->next_item)
-        if (ps5_menu_selectable(item))
-            last = item;
-    return last;
-}
-
-/* The next (dir > 0) or previous selectable row, or NULL at the end. */
-static nhmenu_item *
-ps5_menu_step(nhmenu_item *item, int dir)
-{
-    do
-        item = dir > 0 ? item->next_item : item->prev_item;
-    while (item && !ps5_menu_selectable(item));
-    return item;
-}
-
-/* The heading of the section holding item, or NULL before any heading. */
-static nhmenu_item *
-ps5_menu_section_of(nhmenu_item *item)
-{
-    for (; item; item = item->prev_item)
-        if (ps5_menu_heading(item))
-            return item;
-    return NULL;
-}
-
-/* The first selectable row of the next (dir > 0) or previous section. */
-static nhmenu_item *
-ps5_menu_section(nhmenu *menu, nhmenu_item *focus, int dir)
-{
-    nhmenu_item *heading = ps5_menu_section_of(focus), *item;
-
-    if (dir > 0) {
-        for (item = focus->next_item; item; item = item->next_item)
-            if (ps5_menu_heading(item))
-                return ps5_menu_step(item, 1);
-        return NULL;
-    }
-    if (!heading)
-        return NULL;
-    heading = ps5_menu_section_of(heading->prev_item);
-    return heading ? ps5_menu_step(heading, 1) : ps5_menu_first_on(menu, 0);
+    return gp_menu_first(&ps5_menu_rows, menu->entries, page);
 }
 
 /* Show the page holding the focus, the focus row reversed. */
@@ -2260,7 +2235,7 @@ ps5_menu_draw_focus(WINDOW *win, nhmenu *menu, struct ps5_menu_state *st,
                     int curpage, char *selectors)
 {
     if (st->focus && st->focus->page_num != curpage)
-        st->focus = ps5_menu_first_on(menu, curpage);
+        st->focus = gp_menu_first(&ps5_menu_rows, menu->entries, curpage);
     menu_display_page(win, menu, curpage, selectors, (char *) 0);
     if (menu->character_details) {
         WINDOW *details = menu->character_details;
@@ -2314,7 +2289,7 @@ ps5_menu_op(WINDOW *win, nhmenu *menu, int how, struct ps5_menu_state *st,
             break;
         }
         if (st->focus)
-            to = ps5_menu_step(st->focus, dir);
+            to = gp_menu_step(&ps5_menu_rows, st->focus, dir);
         else if ((dir > 0) ? *curpage < menu->num_pages : *curpage > 1)
             *curpage += dir; /* text: scroll by pages */
         break;
@@ -2322,28 +2297,28 @@ ps5_menu_op(WINDOW *win, nhmenu *menu, int how, struct ps5_menu_state *st,
     case PS5_PAD_MENU_PAGE_PREV:
         if (*curpage > 1) {
             --*curpage;
-            to = ps5_menu_first_on(menu, *curpage);
+            to = gp_menu_first(&ps5_menu_rows, menu->entries, *curpage);
         }
         break;
     case PS5_PAD_MENU_PAGE_NEXT:
         if (*curpage < menu->num_pages) {
             ++*curpage;
-            to = ps5_menu_first_on(menu, *curpage);
+            to = gp_menu_first(&ps5_menu_rows, menu->entries, *curpage);
         }
         break;
     case PS5_PAD_MENU_SECTION_PREV:
     case PS5_PAD_MENU_SECTION_NEXT:
         if (st->focus)
-            to = ps5_menu_section(menu, st->focus,
+            to = gp_menu_section(&ps5_menu_rows, menu->entries, st->focus,
                                   op == PS5_PAD_MENU_SECTION_NEXT ? 1 : -1);
         break;
     case PS5_PAD_MENU_FIRST:
-        to = ps5_menu_first_on(menu, 0);
+        to = gp_menu_first(&ps5_menu_rows, menu->entries, 0);
         if (!st->focus)
             *curpage = 1;
         break;
     case PS5_PAD_MENU_LAST:
-        to = ps5_menu_last(menu);
+        to = gp_menu_last(&ps5_menu_rows, menu->entries);
         if (!st->focus)
             *curpage = menu->num_pages;
         break;

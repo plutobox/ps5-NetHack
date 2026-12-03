@@ -6,7 +6,9 @@
  * presses made while the system keyboard was open.
  *
  * `make -C sys/ps5/pad test` prints PASS or FAIL per case and a verdict. */
+#include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pad.h"
@@ -39,6 +41,13 @@ int ps5_pad_nh_resolve(const char *ecname, char *key)
 enum ps5_pad_input ps5_pad_nh_input(void)
 {
     return stub_input;
+}
+
+static int aimconfirm;
+
+int ps5_pad_nh_aimconfirm(void)
+{
+    return aimconfirm;
 }
 
 int ps5_pad_nh_number_pad(void)
@@ -129,6 +138,7 @@ static struct ps5_pad_view view_at(uint32_t t)
 /* A fresh pad on the map. */
 static void fresh(void)
 {
+    aimconfirm = 0;
     stub_input = PS5_PAD_IN_COMMAND;
     ps5_pad_context_radial_next = 0;
     ps5_pad_init();
@@ -138,22 +148,19 @@ static void fresh(void)
 
 /* ---- the cases ------------------------------------------------------ */
 
-/* Fire with a tap of R2, then the direction on the d-pad (review C1). */
+/* A keyboard command opens a clicked direction radial. */
 static void test_glue_r2_tap_then_dpad_fires(void)
 {
     fresh();
-    button(J_R2, 1, 10);
-    CHECK(strcmp(keys(), "f") == 0);
-    stub_input = PS5_PAD_IN_GETDIR; /* "In what direction?" */
+    stub_input = PS5_PAD_IN_GETDIR;
     CHECK(ps5_pad_hook_question("In what direction?", NULL, '\0')
           == PS5_PAD_CTX_DIRECTION);
-    ps5_pad_poll(20);
-    button(J_R2, 0, 110); /* a tap: let go before the radial delay */
-    CHECK(strchr(keys(), '\033') == NULL);
-    button(J_RIGHT, 1, 200);
-    button(J_RIGHT, 0, 230);
-    ps5_pad_poll(260);
-    CHECK(strcmp(keys(), "l") == 0);
+    button(J_RIGHT, 1, 20);
+    button(J_RIGHT, 0, 30);
+    button(J_RIGHT, 1, 40);
+    CHECK(strcmp(keys(), "") == 0);
+    button(J_CROSS, 1, 50);
+    CHECK(strcmp(keys(), "u") == 0);
 }
 
 /* Fire held: R2 down, aim, let go (spec: the held direction radial). */
@@ -278,9 +285,9 @@ static void test_glue_direction_ends_with_prompt(void)
     stub_input = PS5_PAD_IN_GETDIR;
     pushed = ps5_pad_hook_question("In what direction?", NULL, '\0');
     ps5_pad_poll(20);
-    button(J_RIGHT, 1, 100); /* answered with the d-pad, R2 still down */
+    button(J_UP, 1, 100); /* vertical direction, R2 still down */
     ps5_pad_poll(160);
-    CHECK(strcmp(keys(), "l") == 0);
+    CHECK(strcmp(keys(), "<") == 0);
     if (pushed != PS5_PAD_CTX_COUNT)
         ps5_pad_hook_pop(pushed);
     /* NetHack leaves input_state at getdir after yn_function answers */
@@ -302,17 +309,16 @@ static void test_glue_stick_unlatches_inside_radial(void)
     CHECK(ps5_pad_hook_question("Really attack?", "yn", 'n')
           == PS5_PAD_CTX_QUESTION);
     stick(-1, 100);
-    button(J_CROSS, 1, 150);
+    button(J_TRIANGLE, 1, 150);
     CHECK(strcmp(keys(), "y") == 0);
-    button(J_CROSS, 0, 170);
+    button(J_TRIANGLE, 0, 170);
     ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
     stick(0, 300);
     ps5_pad_poll(360);
     CHECK(strcmp(keys(), "k") == 0);
 }
 
-/* A question is no radial: each answer's button answers it (y Cross, n
- * Circle, the third on Triangle), and the overlay draws no radial. */
+/* A question is no radial: each answer has a button (y Triangle, n Square), and the overlay draws no radial. */
 static void test_glue_question_buttons(void)
 {
     struct ps5_pad_view v;
@@ -323,14 +329,14 @@ static void test_glue_question_buttons(void)
           == PS5_PAD_CTX_QUESTION);
     ps5_pad_view_get(&v, 10);
     CHECK(!v.radial_open && v.question);
-    CHECK(strcmp(v.radial.slots[PS5_PAD_TRIANGLE].label,
+    CHECK(strcmp(v.radial.slots[PS5_PAD_UP].label,
                  "Recover") == 0);
-    button(J_TRIANGLE, 1, 20);
+    button(J_UP, 1, 20);
     CHECK(strcmp(keys(), "r") == 0);
-    button(J_TRIANGLE, 0, 40);
-    button(J_CIRCLE, 1, 60);
+    button(J_UP, 0, 40);
+    button(J_SQUARE, 1, 60);
     CHECK(strcmp(keys(), "n") == 0);
-    button(J_CIRCLE, 0, 80);
+    button(J_SQUARE, 0, 80);
     ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
     ps5_pad_view_get(&v, 100);
     CHECK(!v.question);
@@ -351,13 +357,13 @@ static void test_glue_question_choices_in_prompt(void)
           == PS5_PAD_CTX_QUESTION);
     ps5_pad_view_get(&v, 10);
     CHECK(v.question);
-    CHECK(strcmp(v.radial.slots[PS5_PAD_CROSS].label, "Yes") == 0);
-    CHECK(strcmp(v.radial.slots[PS5_PAD_CIRCLE].label, "No") == 0);
-    CHECK(strcmp(v.radial.slots[PS5_PAD_TRIANGLE].label, "Random") == 0);
-    CHECK(strcmp(v.radial.slots[PS5_PAD_SQUARE].label, "Quit") == 0);
-    button(J_CROSS, 1, 20);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_TRIANGLE].label, "Yes") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_SQUARE].label, "No") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_CROSS].label, "Random") == 0);
+    CHECK(strcmp(v.radial.slots[PS5_PAD_CIRCLE].label, "Quit") == 0);
+    button(J_TRIANGLE, 1, 20);
     CHECK(strcmp(keys(), "y") == 0);
-    button(J_CROSS, 0, 40);
+    button(J_TRIANGLE, 0, 40);
     ps5_pad_hook_pop(PS5_PAD_CTX_QUESTION);
     CHECK(ps5_pad_hook_question("What do you want to wield? [- ab or ?*]",
                                 NULL, '\0')
@@ -407,25 +413,39 @@ static void test_glue_r3_inspects_look_cursor_only(void)
     stub_inspect_key = 0;
 }
 
-static void test_glue_cross_takes_highlighted_slice(void)
+static void test_glue_ordered_quick_chord(void)
 {
+    int first, release_first;
+
+    for (first = J_L1; first <= J_R1; ++first)
+        for (release_first = 0; release_first <= 1; ++release_first) {
+            int second = J_L1 + J_R1 - first;
+            int released = release_first ? first : second;
+            int other = J_L1 + J_R1 - released;
+
+            fresh();
+            button(first, 1, 10);
+            button(second, 1, 20);
+            CHECK(!view_at(20).radial_open);
+            button(released, 0, 30);
+            CHECK(strcmp(view_at(30).radial.title,
+                         second == J_R1 ? "Right Quick" : "Left Quick") == 0);
+            button(other, 0, 40);
+            CHECK(view_at(40).radial_open);
+            button(second, 1, 50);
+            CHECK(!view_at(50).radial_open);
+            CHECK(strcmp(keys(), "") == 0);
+        }
     fresh();
-    button(J_L1, 1, 0);
-    ps5_pad_poll(300);
-    stick(6, 310);
-    ps5_pad_poll(370); /* past the stick's 50 ms settle */
-    CHECK(view_at(370).aim == 6);
-    button(J_CROSS, 1, 380);
-    CHECK(strcmp(keys(), "e") == 0);
-    button(J_CROSS, 0, 400);
-    button(J_L1, 0, 420);
-    stick(-1, 430);
-    ps5_pad_poll(500);
-    CHECK(strcmp(keys(), "") == 0);
+    button(J_L1, 1, 10);
+    button(J_R1, 1, 20);
+    button(J_TRIANGLE, 1, 30);
+    button(J_R1, 0, 40);
+    button(J_L1, 0, 50);
+    CHECK(!view_at(50).radial_open);
+    CHECK(strcmp(keys(), "200.") == 0);
 }
 
-/* Presses made while the system keyboard was open are caught up before its
- * prompt closes, and do nothing afterwards (review I3). */
 static void test_glue_keyboard_presses_swallowed(void)
 {
     fresh();
@@ -459,6 +479,64 @@ struct test_case {
     void (*fn)(void);
 };
 
+static void test_glue_command_radial_navigation(void)
+{
+    SDL_Event e;
+
+    fresh();
+    button(J_L1, 1, 10);
+    button(J_CROSS, 1, 20);
+    button(J_CROSS, 0, 25);
+    button(J_L1, 0, 30);
+    CHECK(view_at(30).radial_open);
+    button(J_R1, 1, 60);
+    button(J_R1, 0, 65);
+    CHECK(view_at(65).page == 1);
+    CHECK(view_at(65).aim == -1);
+    button(J_L1, 1, 70);
+    button(J_L1, 0, 75);
+    CHECK(view_at(75).page == 0);
+
+    memset(&e, 0, sizeof e);
+    e.type = SDL_JOYAXISMOTION;
+    e.jaxis.axis = 2; /* right stick, X */
+    e.jaxis.value = 26000;
+    (void) ps5_pad_handle_event_at(&e, 80);
+    CHECK(view_at(80).aim == 2);
+    e.jaxis.value = 0;
+    (void) ps5_pad_handle_event_at(&e, 90);
+    CHECK(view_at(90).aim == 2);
+    CHECK(strcmp(keys(), "") == 0);
+}
+
+static void test_glue_aim_confirm(void)
+{
+    fresh();
+    aimconfirm = 1;
+    stick(2, 10);
+    ps5_pad_poll(70);
+    CHECK(view_at(70).map_aim == 2);
+    CHECK(strcmp(keys(), "") == 0);
+    button(J_CROSS, 1, 80);
+    CHECK(strcmp(keys(), "l") == 0);
+    ps5_pad_poll(480);
+    CHECK(strcmp(keys(), "l") == 0);
+    button(J_CROSS, 0, 490);
+    ps5_pad_poll(700);
+    CHECK(strcmp(keys(), "") == 0);
+    button(J_R1, 1, 710);
+    button(J_CROSS, 1, 720);
+    CHECK(strcmp(keys(), "Gl") == 0);
+    ps5_pad_poll(1200);
+    CHECK(strcmp(keys(), "") == 0);
+    button(J_CROSS, 0, 1210);
+    button(J_R1, 0, 1220);
+    stick(-1, 1230);
+    CHECK(view_at(1230).map_aim == -1);
+    button(J_CROSS, 1, 1240);
+    CHECK(strcmp(keys(), "#herecmdmenu\n") == 0);
+}
+
 #define CASE(f) { #f, f }
 static const struct test_case cases[] = {
     CASE(test_glue_r2_tap_then_dpad_fires),
@@ -472,7 +550,9 @@ static const struct test_case cases[] = {
     CASE(test_glue_stick_unlatches_inside_radial),
     CASE(test_glue_question_buttons),
     CASE(test_glue_r3_inspects_look_cursor_only),
-    CASE(test_glue_cross_takes_highlighted_slice),
+    CASE(test_glue_ordered_quick_chord),
+    CASE(test_glue_command_radial_navigation),
+    CASE(test_glue_aim_confirm),
     CASE(test_glue_context_menu_of_one_chooses_it),
     CASE(test_glue_question_choices_in_prompt),
     CASE(test_glue_keyboard_presses_swallowed),
@@ -482,13 +562,31 @@ static const struct test_case cases[] = {
 int main(void)
 {
     int failed = 0;
-    size_t i, n = sizeof cases / sizeof cases[0];
+    size_t i, n = sizeof cases / sizeof cases[0], ran = 0;
+    const char *library = getenv("GNOLLHACK_GAMEPAD_LIBRARY");
+    void *module = NULL;
+
+    if (library) {
+        module = dlopen(library, RTLD_NOW | RTLD_LOCAL);
+        void *step = module ? dlsym(module, "nh_gamepad_aim") : NULL;
+
+        if (!step) {
+            fprintf(stderr, "GnollHack aim backend: %s\n", dlerror());
+            return 1;
+        }
+        ps5_pad_set_aim_backend((int (*)(int, int, uint32_t)) step);
+    }
 
     if (SDL_Init(SDL_INIT_EVENTS) != 0) {
         printf("verdict=FAIL cases=0 (SDL_Init: %s)\n", SDL_GetError());
         return 1;
     }
     for (i = 0; i < n; i++) {
+        if (cases[i].fn == test_glue_aim_confirm && !module) {
+            printf("SKIP %s (set GNOLLHACK_GAMEPAD_LIBRARY)\n", cases[i].name);
+            continue;
+        }
+        ++ran;
         case_failed = 0;
         case_why[0] = '\0';
         cases[i].fn();
@@ -499,7 +597,7 @@ int main(void)
             printf("PASS %s\n", cases[i].name);
         }
     }
-    printf("verdict=%s cases=%zu\n", failed ? "FAIL" : "PASS", n);
+    printf("verdict=%s cases=%zu\n", failed ? "FAIL" : "PASS", ran);
     SDL_Quit();
     return failed ? 1 : 0;
 }

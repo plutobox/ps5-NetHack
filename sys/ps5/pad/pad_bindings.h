@@ -39,4 +39,8 @@ ps5_pad_bindings_find(const struct ps5_pad_bindings *b,
 const char *ps5_pad_button_name(enum ps5_pad_button button);
 const char *ps5_pad_context_name(enum ps5_pad_context context);
 
+/* Apply validated trigger and Quick slot overrides as one update. */
+int ps5_pad_bindings_override(struct ps5_pad_bindings *base,
+                              const struct ps5_pad_bindings *custom);
+
 #endif /* PS5_PAD_BINDINGS_H */

@@ -9,6 +9,7 @@
 #include "pad_chord.h"
 #include "pad_default_bindings.h"
 #include "pad_stick.h"
+#include "../gamepad/shoulders.h"
 
 #ifdef PS5_SCREENSHOT
 #define PAD_LOG 1 /* one log line costs ~70 ms on /data: debug builds only */
@@ -23,11 +24,14 @@
 
 enum radial_kind {
     RADIAL_NONE,
+    RADIAL_QUICK,     /* opened by an ordered shoulder chord */
     RADIAL_PAGES,     /* clicked: Options */
     RADIAL_CONTEXT,   /* the #herecmdmenu menu; held or clicked */
     RADIAL_QUESTION,  /* not drawn: each answer on its button, in the strip */
-    RADIAL_DIRECTION  /* held: "In what direction?" raised with R2 down */
+    RADIAL_DIRECTION  /* clicked, or held by the initiating trigger */
 };
+
+static int (*aim_step)(int op, int value, uint32_t now);
 
 static struct ps5_pad {
     struct ps5_pad_bindings bindings;
@@ -42,6 +46,7 @@ static struct ps5_pad {
     int stick_dir;                /* octant being walked, -1 none */
     int stick_latched;            /* pushed across a change: wait for centre */
     uint32_t stick_next;
+    uint32_t scroll_next;
     /* d-pad presses wait PS5_PAD_STICK_SETTLE_MS for a second direction:
      * two together are a diagonal (Amphitere synthDiagonals) */
     unsigned dpad_seen;
@@ -52,6 +57,13 @@ static struct ps5_pad {
     int radial_held;
     enum ps5_pad_button radial_button;
     int page, pages;
+    int page_aim[PS5_PAD_MAX_BINDINGS];
+    struct gp_shoulders shoulders;
+    int run_armed;
+    int command_aim;
+    int direction_aim;
+    enum ps5_pad_button direction_trigger;
+    unsigned trigger_held;
     struct ps5_pad_radial slices;
     /* menu operations waiting for curses */
     enum ps5_pad_menu_op ops[OP_QUEUE];
@@ -146,12 +158,14 @@ static void pages_show(int page)
     if (ps5_pad_slots_page(&pad.bindings, page, &pad.slices) != 0)
         return;
     pad.page = page;
+    pad.command_aim = pad.page_aim[page];
     pad.dirty = 1;
 }
 
 static void pages_open(void)
 {
     struct ps5_pad_radial scratch;
+    int i;
 
     for (pad.pages = 0;
          ps5_pad_slots_page(&pad.bindings, pad.pages, &scratch) == 0;
@@ -159,9 +173,42 @@ static void pages_open(void)
         ;
     if (!pad.pages)
         return;
+    for (i = 0; i < pad.pages; ++i)
+        pad.page_aim[i] = -1;
     pad.radial = RADIAL_PAGES;
     pad.radial_held = 0;
     pages_show(0);
+}
+
+static enum ps5_pad_context quick_context(enum ps5_pad_button opener)
+{
+    return opener == PS5_PAD_R1 ? PS5_PAD_CTX_QUICK_RIGHT : PS5_PAD_CTX_QUICK_LEFT;
+}
+
+static void quick_open(enum ps5_pad_button opener)
+{
+    enum ps5_pad_context context = quick_context(opener);
+    int dir;
+
+    memset(&pad.slices, 0, sizeof pad.slices);
+    snprintf(pad.slices.title, sizeof pad.slices.title, "%s Quick",
+             opener == PS5_PAD_R1 ? "Right" : "Left");
+    for (dir = 0; dir < 8; ++dir) {
+        enum ps5_pad_button button = ps5_pad_dir_button(dir);
+        const struct ps5_pad_binding *binding = ps5_pad_bindings_find(
+            &pad.bindings, context, PS5_PAD_LAYER_NONE, button);
+        struct ps5_pad_slot *slot = &pad.slices.slots[button];
+
+        if (binding) {
+            slot->used = 1;
+            snprintf(slot->label, sizeof slot->label, "%s", binding->label);
+        }
+    }
+    pad.command_aim = -1;
+    pad.radial = RADIAL_QUICK;
+    pad.radial_button = opener;
+    pad.radial_held = 0;
+    pad.dirty = 1;
 }
 
 static void direction_open(void)
@@ -181,9 +228,48 @@ static void direction_open(void)
         s->key = ps5_pad_dispatch_dir_key(dir, ps5_pad_nh_number_pad());
     }
     pad.radial = RADIAL_DIRECTION;
-    pad.radial_held = 1;
-    pad.radial_button = PS5_PAD_R2;
+    pad.direction_aim = -1;
+    pad.radial_button = pad.direction_trigger;
+    pad.radial_held = pad.direction_trigger != PS5_PAD_BUTTON_COUNT
+                      && (pad.trigger_held & BIT(pad.direction_trigger));
+    if (pad.radial_held)
+        pad.direction_aim = pad.stick.octant;
     pad.dirty = 1;
+}
+
+static int command_radial_open(void)
+{
+    return pad.radial == RADIAL_PAGES || pad.radial == RADIAL_QUICK;
+}
+
+static unsigned radial_occupied(void)
+{
+    unsigned occupied = 0;
+    int dir;
+
+    for (dir = 0; dir < 8; ++dir)
+        if (pad.slices.slots[ps5_pad_dir_button(dir)].used)
+            occupied |= 1u << dir;
+    return occupied;
+}
+
+static void set_command_aim(int dir)
+{
+    if (pad.command_aim != dir) {
+        pad.command_aim = dir;
+        if (pad.radial == RADIAL_PAGES)
+            pad.page_aim[pad.page] = dir;
+        pad.dirty = 1;
+    }
+}
+
+static int aimed_direction(void)
+{
+    if (command_radial_open())
+        return pad.command_aim;
+    if (pad.radial == RADIAL_DIRECTION)
+        return pad.direction_aim;
+    return pad.stick.octant;
 }
 
 /* The slice the left stick points at, or NULL. */
@@ -191,9 +277,11 @@ static const struct ps5_pad_slot *aimed_slice(void)
 {
     const struct ps5_pad_slot *s;
 
-    if (pad.stick.octant < 0)
+    int dir = aimed_direction();
+
+    if (dir < 0)
         return NULL;
-    s = &pad.slices.slots[ps5_pad_dir_button(pad.stick.octant)];
+    s = &pad.slices.slots[ps5_pad_dir_button(dir)];
     return s->used ? s : NULL;
 }
 
@@ -219,11 +307,16 @@ static void context_changed(enum ps5_pad_context to)
     pad.stick_dir = -1;
     pad.dpad_pending = 0;
     pad.dpad_seen = 0;
-    if ((pad.radial == RADIAL_PAGES && to != PS5_PAD_CTX_MAP)
+    pad.scroll_next = SDL_GetTicks();
+    pad.shoulders.pending = GP_SHOULDER_NONE;
+    pad.run_armed = 0;
+    if (aim_step)
+        aim_step(PS5_PAD_AIM_RESET, 0, 0);
+    if (((pad.radial == RADIAL_PAGES || pad.radial == RADIAL_QUICK)
+         && to != PS5_PAD_CTX_MAP)
         || (pad.radial == RADIAL_DIRECTION && to != PS5_PAD_CTX_DIRECTION))
         radial_close();
-    if (to == PS5_PAD_CTX_DIRECTION && pad.radial == RADIAL_NONE
-        && ps5_pad_chord_is_held(&pad.chord, PS5_PAD_R2))
+    if (to == PS5_PAD_CTX_DIRECTION && pad.radial == RADIAL_NONE)
         direction_open();
     pad.dirty = 1;
 }
@@ -359,7 +452,7 @@ static void run_action(const struct ps5_pad_action *a,
     }
 
     ps5_pad_dispatch(a, ctx, move_dir, full,
-                     ps5_pad_chord_is_held(&pad.chord, PS5_PAD_L2),
+                     pad.run_armed || (pad.shoulders.held == GP_SHOULDER_RIGHT),
                      pad.rstick_dir, ps5_pad_nh_resolve,
                      ps5_pad_nh_number_pad(), &out);
     if (PAD_LOG)
@@ -368,6 +461,8 @@ static void run_action(const struct ps5_pad_action *a,
                : a->kind == PS5_PAD_ACT_KEY ? "key"
                                             : "pad",
                a->arg, out.nkeys, out.here_trim ? ", trimmed" : "");
+    if (ctx == PS5_PAD_CTX_MAP && move_dir >= 0)
+        pad.run_armed = 0;
     if (out.nkeys)
         ps5_pad_here_trim = out.here_trim;
     if (ctx == PS5_PAD_CTX_POSITION && out.nkeys
@@ -423,8 +518,7 @@ static void fire(struct ps5_pad_fire f, uint32_t now)
 
 static int stick_aims(void)
 {
-    return ps5_pad_chord_layer(&pad.chord) != PS5_PAD_LAYER_NONE
-           || (pad.radial != RADIAL_NONE && pad.radial != RADIAL_QUESTION);
+    return pad.radial != RADIAL_NONE && pad.radial != RADIAL_QUESTION;
 }
 
 static void stick_move(int dir, int full)
@@ -444,10 +538,32 @@ static void stick_move(int dir, int full)
         run_action(&b->action, pad.current, -1, 0);
 }
 
+void ps5_pad_set_aim_backend(int (*step)(int op, int value, uint32_t now))
+{
+    aim_step = step;
+    if (aim_step)
+        aim_step(PS5_PAD_AIM_RESET, 0, 0);
+}
+
+static int map_aim_enabled(void)
+{
+    return pad.current == PS5_PAD_CTX_MAP && pad.radial == RADIAL_NONE
+           && aim_step && ps5_pad_nh_aimconfirm();
+}
+
 static void stick_event(struct ps5_pad_stick_event ev, uint32_t now)
 {
     if (!ev.changed)
         return;
+    if (command_radial_open() && ev.octant >= 0)
+        set_command_aim((radial_occupied() & BIT(ev.octant)) ? ev.octant : -1);
+    if (map_aim_enabled() && (!pad.stick_latched || ev.octant < 0)) {
+        aim_step(PS5_PAD_AIM_SET, ev.octant, now);
+        pad.stick_dir = -1;
+        pad.dirty = 1;
+        if (ev.octant >= 0)
+            return;
+    }
     if (ev.octant < 0) { /* centred: nothing walks, nothing stays latched */
         pad.stick_dir = -1;
         pad.stick_latched = 0;
@@ -455,6 +571,8 @@ static void stick_event(struct ps5_pad_stick_event ev, uint32_t now)
         return;
     }
     if (stick_aims()) {
+        if (pad.radial == RADIAL_DIRECTION && ev.octant >= 0)
+            pad.direction_aim = ev.octant;
         pad.stick_dir = -1;
         pad.dirty = 1;
         return;
@@ -481,6 +599,21 @@ static void clicked_press(enum ps5_pad_button button)
     const struct ps5_pad_slot *aimed = aimed_slice();
 
     switch (pad.radial) {
+    case RADIAL_QUICK:
+        if (button == PS5_PAD_CIRCLE || button == pad.radial_button) {
+            radial_close();
+        } else if (button == PS5_PAD_CROSS && aimed) {
+            const struct ps5_pad_binding *binding = ps5_pad_bindings_find(
+                &pad.bindings, quick_context(pad.radial_button),
+                PS5_PAD_LAYER_NONE, ps5_pad_dir_button(aimed_direction()));
+
+            if (binding && !is_pad_action(&binding->action, "none")) {
+                radial_close();
+                pad.stick_latched = pad.stick.octant >= 0;
+                run_action(&binding->action, PS5_PAD_CTX_MAP, -1, 0);
+            }
+        }
+        break;
     case RADIAL_PAGES:
         if (button == PS5_PAD_CROSS && aimed) {
             const struct ps5_pad_binding *row = NULL;
@@ -490,7 +623,7 @@ static void clicked_press(enum ps5_pad_button button)
                 const struct ps5_pad_binding *r = &pad.bindings.rows[i];
 
                 if (r->context == PS5_PAD_CTX_PAGES && r->page == pad.page
-                    && r->button == ps5_pad_dir_button(pad.stick.octant))
+                    && r->button == ps5_pad_dir_button(aimed_direction()))
                     row = r;
             }
             radial_close();
@@ -527,11 +660,22 @@ static void clicked_press(enum ps5_pad_button button)
         pad.stick_latched = pad.stick.octant >= 0;
         break;
     }
-    case RADIAL_DIRECTION: /* the d-pad and L1/R1 answer as bound */
-        if (button == PS5_PAD_CROSS)
-            send_char(aimed ? aimed->key : '.');
-        else if (button == PS5_PAD_CIRCLE)
-            send_char('\033');
+    case RADIAL_DIRECTION:
+        if (button == PS5_PAD_LEFT || button == PS5_PAD_RIGHT) {
+            pad.direction_aim = pad.direction_aim < 0 ? 0
+                : (pad.direction_aim + (button == PS5_PAD_RIGHT ? 1 : 7)) % 8;
+            pad.dirty = 1;
+        } else if (button == PS5_PAD_UP || button == PS5_PAD_DOWN
+                   || button == PS5_PAD_TRIANGLE || button == PS5_PAD_CIRCLE
+                   || (button == PS5_PAD_CROSS && aimed)) {
+            char answer = button == PS5_PAD_UP ? '<'
+                : button == PS5_PAD_DOWN ? '>'
+                : button == PS5_PAD_TRIANGLE ? '.'
+                : button == PS5_PAD_CIRCLE ? '\033' : aimed->key;
+
+            radial_close();
+            send_char(answer);
+        }
         break;
     default:
         break;
@@ -545,18 +689,77 @@ static void press(enum ps5_pad_button button, uint32_t now)
 
     pad.press_time[button] = now;
     context_check();
-    if (pad.radial == RADIAL_CONTEXT
-        || (pad.radial != RADIAL_NONE && !pad.radial_held
-            && (pad.radial != RADIAL_DIRECTION || button == PS5_PAD_CROSS
-                || button == PS5_PAD_CIRCLE))) {
+    if (pad.radial == RADIAL_CONTEXT || pad.radial == RADIAL_DIRECTION
+        || (pad.radial != RADIAL_NONE && !pad.radial_held)) {
         clicked_press(button);
         return;
     }
+    if (pad.current == PS5_PAD_CTX_DIRECTION)
+        return; /* the radial already submitted the answer */
+    if (pad.current == PS5_PAD_CTX_MAP) {
+        unsigned both = BIT(PS5_PAD_L1) | BIT(PS5_PAD_R1);
+
+        pad.direction_trigger = button == PS5_PAD_L2 || button == PS5_PAD_R2
+                                ? button : PS5_PAD_BUTTON_COUNT;
+
+        if (button == PS5_PAD_L3 && !pad.shoulders.held) {
+            pad.run_armed = !pad.run_armed;
+            pad.dirty = 1;
+            return;
+        }
+        if (button == PS5_PAD_CROSS && map_aim_enabled()
+            && aim_step(PS5_PAD_AIM_SECTOR, 0, now) >= 0
+            && (pad.shoulders.held == 0 || pad.shoulders.held == GP_SHOULDER_RIGHT)) {
+            run_move(aim_step(PS5_PAD_AIM_PRESS,
+                              !pad.run_armed && pad.shoulders.held == 0, now), 0);
+            return;
+        }
+        if (pad.run_armed && !(BIT(button) & (both | DPAD_BITS))) {
+            pad.run_armed = 0;
+            if (button == PS5_PAD_CIRCLE)
+                return;
+        }
+        if (pad.shoulders.held == (GP_SHOULDER_LEFT | GP_SHOULDER_RIGHT) && !(BIT(button) & both)) {
+            pad.shoulders.pending = GP_SHOULDER_NONE;
+            if (button == PS5_PAD_TRIANGLE) {
+                if (ps5_pad_nh_number_pad())
+                    send_char('n');
+                send_char('2');
+                send_char('0');
+                send_char('0');
+                send_char('.');
+                return;
+            }
+            if (button == PS5_PAD_L2 || button == PS5_PAD_R2)
+                layer = PS5_PAD_LAYER_NONE;
+            else
+                return;
+            b = ps5_pad_bindings_find(&pad.bindings, pad.current, layer, button);
+            if (b)
+                run_action(&b->action, pad.current, -1, 0);
+            return;
+        }
+        if (button == PS5_PAD_CROSS && pad.shoulders.held == GP_SHOULDER_LEFT) {
+            pages_open();
+            return;
+        }
+        if (button == PS5_PAD_CIRCLE && pad.shoulders.held == GP_SHOULDER_LEFT) {
+            if (ps5_pad_nh_number_pad())
+                send_char('n');
+            send_char('2');
+            send_char('0');
+            send_char('s');
+            return;
+        }
+    }
     if (pad.current == PS5_PAD_CTX_MAP)
-        layer = ps5_pad_chord_layer(&pad.chord);
+        layer = pad.shoulders.held == GP_SHOULDER_LEFT ? PS5_PAD_LAYER_L1
+                : pad.shoulders.held == GP_SHOULDER_RIGHT ? PS5_PAD_LAYER_R1
+                                                         : PS5_PAD_LAYER_NONE;
+    if (pad.current == PS5_PAD_CTX_MAP)
+        pad.chord.layer = layer;
     b = ps5_pad_bindings_find(&pad.bindings, pad.current, layer, button);
-    fire(ps5_pad_chord_press_aimed(&pad.chord, button, press_mode(b),
-                                   pad.stick.octant, now),
+    fire(ps5_pad_chord_press(&pad.chord, button, press_mode(b), now),
          now);
     if (ps5_pad_chord_layer(&pad.chord) != layer)
         pad.dirty = 1;
@@ -566,11 +769,14 @@ static void release(enum ps5_pad_button button, uint32_t now)
 {
     enum ps5_pad_layer before = ps5_pad_chord_layer(&pad.chord);
 
+    if (button == PS5_PAD_CROSS && aim_step)
+        aim_step(PS5_PAD_AIM_RELEASE, 0, now);
     if (pad.radial != RADIAL_NONE && pad.radial_held
         && button == pad.radial_button) {
         const struct ps5_pad_slot *aimed = aimed_slice();
 
-        if (!aimed && (int32_t) (now - pad.press_time[button])
+        if (pad.radial != RADIAL_DIRECTION && !aimed
+            && (int32_t) (now - pad.press_time[button])
                           < PS5_PAD_RADIAL_DELAY_MS) {
             /* a tap (the radial opened before it ended): the radial stays,
                chosen with the stick and Cross */
@@ -588,7 +794,7 @@ static void release(enum ps5_pad_button button, uint32_t now)
         (void) ps5_pad_chord_release(&pad.chord, button, -1, now);
         return;
     }
-    fire(ps5_pad_chord_release(&pad.chord, button, pad.stick.octant, now),
+    fire(ps5_pad_chord_release(&pad.chord, button, -1, now),
          now);
     if (before != PS5_PAD_LAYER_NONE
         && ps5_pad_chord_layer(&pad.chord) == PS5_PAD_LAYER_NONE) {
@@ -631,15 +837,34 @@ int ps5_pad_handle_event_at(const SDL_Event *e, uint32_t now)
         ps5_pad_reset();
         return 1;
     case SDL_JOYBUTTONDOWN:
-    case SDL_JOYBUTTONUP:
+    case SDL_JOYBUTTONUP: {
+        enum gp_shoulder shoulder, opener;
+        int map;
+
         b = button_from_sdl(e->jbutton.button);
         if (b < 0)
             return 1;
-        if (e->type == SDL_JOYBUTTONDOWN)
+        context_check();
+        map = pad.current == PS5_PAD_CTX_MAP && pad.radial == RADIAL_NONE;
+        shoulder = b == PS5_PAD_L1 ? GP_SHOULDER_LEFT
+                   : b == PS5_PAD_R1 ? GP_SHOULDER_RIGHT : GP_SHOULDER_NONE;
+        if (b == PS5_PAD_R2 || b == PS5_PAD_L2) {
+            if (e->type == SDL_JOYBUTTONDOWN)
+                pad.trigger_held |= BIT(b);
+            else
+                pad.trigger_held &= ~BIT(b);
+        }
+        if (e->type == SDL_JOYBUTTONDOWN) {
+            gp_shoulders_press(&pad.shoulders, shoulder, map);
             press((enum ps5_pad_button) b, now);
-        else
+        } else {
+            opener = gp_shoulders_release(&pad.shoulders, shoulder, map);
             release((enum ps5_pad_button) b, now);
+            if (opener != GP_SHOULDER_NONE)
+                quick_open(opener == GP_SHOULDER_LEFT ? PS5_PAD_L1 : PS5_PAD_R1);
+        }
         return 1;
+    }
     case SDL_JOYAXISMOTION: {
         float v = e->jaxis.value / 32767.0f;
 
@@ -660,7 +885,19 @@ int ps5_pad_handle_event_at(const SDL_Event *e, uint32_t now)
                 pad.rx = v;
             else
                 pad.ry = v;
-            pad.rstick_dir = ps5_pad_rstick_dir(pad.rx, pad.ry);
+            {
+                int previous = pad.rstick_dir;
+
+                pad.rstick_dir = ps5_pad_rstick_dir(pad.rx, pad.ry);
+                if (command_radial_open() && pad.rstick_dir >= 0
+                    && pad.rstick_dir != previous)
+                    set_command_aim((radial_occupied() & BIT(pad.rstick_dir))
+                                    ? pad.rstick_dir : -1);
+            }
+            if (pad.radial == RADIAL_DIRECTION && pad.rstick_dir >= 0) {
+                pad.direction_aim = pad.rstick_dir;
+                pad.dirty = 1;
+            }
             break;
         default: /* 4, 5: the triggers, which also arrive as buttons */
             break;
@@ -694,8 +931,22 @@ void ps5_pad_poll(uint32_t now)
         pad.dpad_seen = 0;
         run_move(ps5_pad_dispatch_dir(seen), 0);
     }
+    if (pad.current == PS5_PAD_CTX_MENU_ONE
+        || pad.current == PS5_PAD_CTX_MENU_ANY || pad.current == PS5_PAD_CTX_TEXT) {
+        if (pad.ry > -0.35f && pad.ry < 0.35f) {
+            pad.scroll_next = now;
+        } else if ((int32_t) (now - pad.scroll_next) >= 0) {
+            ops_push(pad.ry < 0 ? PS5_PAD_MENU_PAGE_PREV : PS5_PAD_MENU_PAGE_NEXT);
+            pad.scroll_next = now + (uint32_t) (420.0f - SDL_fabsf(pad.ry) * 280.0f);
+        }
+    }
     fire(ps5_pad_chord_poll(&pad.chord, now), now);
-    if (pad.stick_dir >= 0 && (int32_t) (now - pad.stick_next) >= 0) {
+    if (map_aim_enabled()) {
+        run_move(aim_step(PS5_PAD_AIM_POLL, 0, now), 0);
+    } else if (aim_step) {
+        aim_step(PS5_PAD_AIM_SET, -1, now);
+    }
+    if (!map_aim_enabled() && pad.stick_dir >= 0 && (int32_t) (now - pad.stick_next) >= 0) {
         pad.stick_next = now + PS5_PAD_REPEAT_RATE_MS;
         stick_move(pad.stick_dir, pad.stick.full);
     }
@@ -707,6 +958,12 @@ void ps5_pad_poll(uint32_t now)
 
 void ps5_pad_reset(void)
 {
+    pad.shoulders = (struct gp_shoulders) { 0 };
+    if (aim_step)
+        aim_step(PS5_PAD_AIM_RESET, 0, 0);
+    pad.direction_trigger = PS5_PAD_BUTTON_COUNT;
+    pad.trigger_held = 0;
+    pad.run_armed = 0;
     ps5_pad_chord_reset(&pad.chord);
     ps5_pad_stick_reset(&pad.stick);
     pad.lx = pad.ly = pad.rx = pad.ry = 0;
@@ -715,13 +972,15 @@ void ps5_pad_reset(void)
     pad.stick_latched = 0;
     pad.dpad_pending = 0;
     pad.dpad_seen = 0;
-    if (pad.radial == RADIAL_PAGES || pad.radial == RADIAL_DIRECTION)
+    if (pad.radial == RADIAL_PAGES || pad.radial == RADIAL_DIRECTION
+        || pad.radial == RADIAL_QUICK)
         radial_close();
     pad.radial_held = 0;
     pad.dirty = 1;
 }
 
-static int load_bindings(const char *path)
+static int load_bindings(struct ps5_pad_bindings *out, const char *path,
+                         int optional)
 {
     static char text[32768];
     char err[128];
@@ -729,14 +988,20 @@ static int load_bindings(const char *path)
     size_t n;
 
     if (!fp) {
-        printf("pad: no %s, using built-in bindings\n", path);
+        if (!optional)
+            printf("pad: no %s, using built-in bindings\n", path);
         return -1;
     }
     n = fread(text, 1, sizeof text - 1, fp);
+    if (ferror(fp) || (n == sizeof text - 1 && fgetc(fp) != EOF)) {
+        fclose(fp);
+        printf("pad: cannot read complete bindings from %s\n", path);
+        return -1;
+    }
     fclose(fp);
     text[n] = '\0';
-    if (ps5_pad_bindings_parse(&pad.bindings, text, err, sizeof err) != 0) {
-        printf("pad: %s: %s, using built-in bindings\n", path, err);
+    if (ps5_pad_bindings_parse(out, text, err, sizeof err) != 0) {
+        printf("pad: %s: %s, ignoring file\n", path, err);
         return -1;
     }
     return 0;
@@ -744,16 +1009,20 @@ static int load_bindings(const char *path)
 
 void ps5_pad_init(void)
 {
+    static struct ps5_pad_bindings custom;
     char err[128];
 
     memset(&pad, 0, sizeof pad);
     pad.waited = PS5_PAD_CTX_MAP;
     pad.current = PS5_PAD_CTX_COUNT; /* the first check sets it */
     ps5_pad_reset();
-    if (load_bindings("/app0/padbindings.txt") != 0
+    if (load_bindings(&pad.bindings, "/app0/padbindings.txt", 0) != 0
         && ps5_pad_bindings_parse(&pad.bindings, ps5_pad_default_bindings,
                                   err, sizeof err) != 0)
         printf("pad: built-in bindings rejected: %s\n", err);
+    if (load_bindings(&custom, "/data/nethack-ps5/gamepad.conf", 1) == 0
+        && ps5_pad_bindings_override(&pad.bindings, &custom) != 0)
+        printf("pad: invalid trigger or Quick override in gamepad.conf\n");
     context_check();
 }
 
@@ -761,12 +1030,13 @@ void ps5_pad_init(void)
 
 void ps5_pad_view_get(struct ps5_pad_view *v, uint32_t now)
 {
-    enum ps5_pad_layer shown = ps5_pad_chord_radial(&pad.chord, now);
+    (void) now;
 
     memset(v, 0, sizeof *v);
     v->context = pad.current;
     v->layer = ps5_pad_chord_layer(&pad.chord);
-    v->aim = pad.stick.octant;
+    v->aim = aimed_direction();
+    v->map_aim = map_aim_enabled() ? aim_step(PS5_PAD_AIM_SECTOR, 0, now) : -1;
     v->page = pad.page;
     v->pages = pad.pages;
     if (pad.radial == RADIAL_QUESTION) {
@@ -776,10 +1046,7 @@ void ps5_pad_view_get(struct ps5_pad_view *v, uint32_t now)
         v->radial_open = 1;
         v->radial_held = pad.radial_held;
         v->radial = pad.slices;
-    } else if (shown != PS5_PAD_LAYER_NONE) {
-        v->radial_open = 1;
-        v->radial_held = 1;
-        ps5_pad_slots_layer(&pad.bindings, shown, &v->radial);
+
     }
 }
 

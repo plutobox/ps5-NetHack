@@ -54,6 +54,7 @@ const char *ps5_item_action_label(int action);
 int ps5_pad_nh_resolve(const char *ecname, char *key);
 enum ps5_pad_input ps5_pad_nh_input(void);
 int ps5_pad_nh_number_pad(void);
+int ps5_pad_nh_aimconfirm(void);
 extern int ps5_pad_look_cursor;
 char ps5_pad_nh_inspect_key(void);
 

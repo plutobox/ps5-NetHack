@@ -219,7 +219,7 @@ static void test_bindings_layers_full(void)
         for (i = 0; i < b.count; i++)
             count += b.rows[i].context == PS5_PAD_CTX_MAP
                      && b.rows[i].layer == (enum ps5_pad_layer) layer;
-        CHECK(count == 8);
+        CHECK(count == 9);
     }
 }
 
@@ -639,7 +639,7 @@ static void test_slots_layer_l1(void)
     CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
                                  sizeof err) == 0);
     ps5_pad_slots_layer(&b, PS5_PAD_LAYER_L1, &rad);
-    CHECK(strcmp(rad.title, "Items") == 0);
+    CHECK(strcmp(rad.title, "System") == 0);
     CHECK(slots_used(&rad) == 8);
     CHECK(rad.slots[PS5_PAD_SQUARE].used);
     CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "Eat") == 0);
@@ -679,12 +679,12 @@ static void test_slots_page_chord_or_none(void)
 static void test_slots_question_ynq(void)
 {
     CHECK(ps5_pad_slots_question("Really?", "ynq", 'n', &rad) == 0);
-    CHECK(rad.slots[PS5_PAD_CROSS].key == 'y');
-    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Yes") == 0);
-    CHECK(rad.slots[PS5_PAD_CIRCLE].key == 'n');
-    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].label, "No") == 0);
-    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'q');
-    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "Quit") == 0);
+    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'y');
+    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Yes") == 0);
+    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'n');
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "No") == 0);
+    CHECK(rad.slots[PS5_PAD_CIRCLE].key == 'q');
+    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].label, "Quit") == 0);
     CHECK(slots_used(&rad) == 3);
     CHECK(rad.default_key == 'n');
 }
@@ -696,20 +696,20 @@ static void test_slots_question_prompt_words(void)
               "Old game in progress.  Destroy [y], Recover [r], or "
               "Cancel [n]? [ynr] (n)",
               "ynr", 'n', &rad) == 0);
-    CHECK(rad.slots[PS5_PAD_CROSS].key == 'y');
-    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Destroy") == 0);
-    CHECK(rad.slots[PS5_PAD_CIRCLE].key == 'n');
-    CHECK(strcmp(rad.slots[PS5_PAD_CIRCLE].label, "Cancel") == 0);
-    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'r');
-    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Recover") == 0);
-    CHECK(!rad.slots[PS5_PAD_SQUARE].used);
+    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'y');
+    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Destroy") == 0);
+    CHECK(rad.slots[PS5_PAD_SQUARE].key == 'n');
+    CHECK(strcmp(rad.slots[PS5_PAD_SQUARE].label, "Cancel") == 0);
+    CHECK(rad.slots[PS5_PAD_UP].key == 'r');
+    CHECK(strcmp(rad.slots[PS5_PAD_UP].label, "Recover") == 0);
+    CHECK(!rad.slots[PS5_PAD_CIRCLE].used);
     CHECK(ps5_pad_slots_question(NULL, "yn", 'n', &rad) == 0);
-    CHECK(strcmp(rad.slots[PS5_PAD_CROSS].label, "Yes") == 0);
+    CHECK(strcmp(rad.slots[PS5_PAD_TRIANGLE].label, "Yes") == 0);
     /* a keeps Triangle even when another answer comes first */
     CHECK(ps5_pad_slots_question(NULL, "rya", 'y', &rad) == 0);
-    CHECK(rad.slots[PS5_PAD_TRIANGLE].key == 'a');
+    CHECK(rad.slots[PS5_PAD_CROSS].key == 'a');
     CHECK(rad.slots[PS5_PAD_UP].key == 'r');
-    CHECK(!rad.slots[PS5_PAD_CIRCLE].used); /* no n: Circle cancels */
+    CHECK(!rad.slots[PS5_PAD_CIRCLE].used);
 }
 
 static void test_slots_prompt_choices(void)
@@ -896,8 +896,86 @@ struct test_case {
     void (*fn)(void);
 };
 
+static void test_bindings_personal_overrides(void)
+{
+    static struct ps5_pad_bindings custom;
+    const struct ps5_pad_binding *row;
+
+    CHECK(ps5_pad_bindings_parse(&b, ps5_pad_default_bindings, err,
+                                 sizeof err) == 0);
+    CHECK(ps5_pad_bindings_parse(&custom,
+              "quick_left - triangle cmd:search Search -\n"
+              "map L1 r2 pad:none None -\n", err, sizeof err) == 0);
+    CHECK(ps5_pad_bindings_override(&b, &custom) == 0);
+    row = ps5_pad_bindings_find(&b, PS5_PAD_CTX_QUICK_LEFT,
+                                 PS5_PAD_LAYER_NONE, PS5_PAD_TRIANGLE);
+    CHECK(row && strcmp(row->action.arg, "search") == 0);
+    row = ps5_pad_bindings_find(&b, PS5_PAD_CTX_MAP, PS5_PAD_LAYER_L1, PS5_PAD_R2);
+    CHECK(row && strcmp(row->action.arg, "none") == 0);
+    CHECK(ps5_pad_bindings_parse(&custom,
+              "quick_left - triangle cmd:apply Apply -\n"
+              "map - cross cmd:drop Invalid -\n", err, sizeof err) == 0);
+    CHECK(ps5_pad_bindings_override(&b, &custom) == -1);
+    row = ps5_pad_bindings_find(&b, PS5_PAD_CTX_QUICK_LEFT,
+                                 PS5_PAD_LAYER_NONE, PS5_PAD_TRIANGLE);
+    CHECK(row && strcmp(row->action.arg, "search") == 0);
+}
+
+#include "../gamepad/menu-focus.h"
+
+struct focus_fixture {
+    struct focus_fixture *prev, *next;
+    int selectable, heading, page;
+};
+
+static void *focus_adjacent(void *row, int direction)
+{
+    struct focus_fixture *item = row;
+    return direction > 0 ? item->next : item->prev;
+}
+
+static int focus_selectable(const void *row)
+{
+    return ((const struct focus_fixture *) row)->selectable;
+}
+
+static int focus_heading(const void *row)
+{
+    return ((const struct focus_fixture *) row)->heading;
+}
+
+static int focus_page(const void *row)
+{
+    return ((const struct focus_fixture *) row)->page;
+}
+
+static void test_shared_menu_focus(void)
+{
+    const struct gp_menu_rows rows = {
+        focus_adjacent, focus_selectable, focus_heading, focus_page
+    };
+    struct focus_fixture items[6] = { 0 };
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        items[i].next = i < 5 ? &items[i + 1] : NULL;
+        items[i].prev = i > 0 ? &items[i - 1] : NULL;
+        items[i].page = i < 3 ? 1 : 2;
+    }
+    items[0].selectable = items[2].selectable = items[5].selectable = 1;
+    items[1].heading = items[3].heading = items[4].heading = 1;
+    CHECK(gp_menu_first(&rows, items, 2) == &items[5]);
+    CHECK(gp_menu_last(&rows, items) == &items[5]);
+    CHECK(gp_menu_step(&rows, &items[2], 1) == &items[5]);
+    CHECK(gp_menu_section(&rows, items, &items[2], 1) == &items[5]);
+    CHECK(gp_menu_section(&rows, items, &items[5], -1) == &items[2]);
+    CHECK(gp_menu_section(&rows, items, &items[2], -1) == &items[0]);
+    CHECK(gp_menu_section(&rows, items, &items[0], -1) == NULL);
+}
+
 #define CASE(f) { #f, f }
 static const struct test_case cases[] = {
+    CASE(test_shared_menu_focus),
     CASE(test_bindings_parse_basic),
     CASE(test_bindings_long_action),
     CASE(test_bindings_key_escapes),
@@ -910,6 +988,7 @@ static const struct test_case cases[] = {
     CASE(test_bindings_no_create_anywhere),
     CASE(test_bindings_cmds_exist),
     CASE(test_bindings_layers_full),
+    CASE(test_bindings_personal_overrides),
     CASE(test_bindings_pages_max8),
     CASE(test_stick_deadzone),
     CASE(test_stick_exit_hysteresis),

@@ -437,6 +437,10 @@ ask_do_tutorial(void)
     boolean dotut = flags.tutorial;
 
     if (!opt_set_in_config[opt_tutorial]) {
+#ifdef PS5_CONTROLLER
+        /* Use the controller's Yes/No buttons for this startup question. */
+        dotut = (yn_function("Do you want a tutorial?", "yn", 'y', TRUE) == 'y');
+#else
         winid win;
         menu_item *sel;
         anything any;
@@ -479,6 +483,7 @@ ask_do_tutorial(void)
         } else { /* ESC */
             dotut = FALSE;
         }
+#endif
     }
     return dotut;
 }

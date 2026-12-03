@@ -11,23 +11,23 @@
 map  -  cross     pad:here          "Act here"      interact
 map  -  square    cmd:pickup        "Pick up"       items
 map  -  circle    cmd:search        "Search"        move
-map  -  triangle  cmd:inventory     "Inventory"     items
+map  -  triangle  cmd:repeat        "Repeat"        move
 map  -  up        pad:move          "Move"          move
 map  -  down      pad:move          "Move"          move
 map  -  left      pad:move          "Move"          move
 map  -  right     pad:move          "Move"          move
-map  -  l2        pad:run           "Run"           move
+map  -  l2        cmd:kick          "Kick"          fight
 map  -  r2        cmd:fire          "Fire"          fight
-map  -  l3        cmd:glance        "Look at"       info
+map  -  l3        pad:run           "Run next"      move
 map  -  r3        cmd:glance        "Inspect"       info
-map  -  touchpad  cmd:prevmsg       "Messages"      info
+map  -  touchpad  cmd:inventory     "Inventory"     items
 map  -  options   pad:pages         "Commands"      system
 
 # ---- the map, L1 held: Items ----------------------------------------------
-map  L1 cross     cmd:apply         "Apply"         items
+map  L1 cross     pad:pages         "Commands"      system
 map  L1 square    cmd:eat           "Eat"           items
 map  L1 circle    cmd:quaff         "Quaff"         items
-map  L1 triangle  cmd:read          "Read"          items
+map  L1 triangle  cmd:wait          "Wait"          move
 map  L1 up        cmd:wear          "Wear"          items
 map  L1 down      cmd:takeoff       "Take off"      items
 map  L1 left      cmd:wield         "Wield"         items
@@ -42,6 +42,28 @@ map  R1 up        cmd:kick          "Kick"          fight
 map  R1 down      cmd:fight         "Fight"         fight
 map  R1 left      cmd:swap          "Swap weapons"  fight
 map  R1 right     cmd:engrave       "Engrave"       fight
+
+# Secondary triggers. The opposite shoulder enables the alternate command.
+map L1 r2 cmd:cast "Cast" fight
+map R1 l2 cmd:throw "Throw" fight
+
+# Quick radial slots, clockwise from north.
+quick_left - triangle cmd:apply        "Apply" -
+quick_left - right    cmd:drop         "Drop Items" -
+quick_left - circle   cmd:droptype     "Drop Types" -
+quick_left - down     cmd:pray         "Pray" -
+quick_left - cross    pad:none         "Yell (unavailable)" -
+quick_left - left     cmd:engrave      "Engrave" -
+quick_left - square   pad:none         "Pick-axe (unavailable)" -
+quick_left - up       pad:none         "Polearm (unavailable)" -
+quick_right - triangle cmd:twoweapon    "2-Weapon" -
+quick_right - right    cmd:swap         "Swap" -
+quick_right - circle   cmd:chat         "Chat" -
+quick_right - down     cmd:throw        "Throw" -
+quick_right - cross    cmd:cast         "Cast" -
+quick_right - left     pad:none         "Cast Quick unavailable" -
+quick_right - square   cmd:zap          "Zap" -
+quick_right - up       pad:none         "Zap Quick unavailable" -
 
 # ---- menus: GnollHack "Menus, Dialogs and Text Windows"; Amphitere
 #      MenuFragment (L2/R2 first/last row, a count on a row) --------------

@@ -174,10 +174,10 @@ int ps5_pad_slots_question(const char *prompt, const char *choices, char def,
         char answer;
         enum ps5_pad_button button;
     } own[] = {
-        { 'y', PS5_PAD_CROSS },
-        { 'n', PS5_PAD_CIRCLE },
-        { 'a', PS5_PAD_TRIANGLE },
-        { 'q', PS5_PAD_SQUARE },
+        { 'y', PS5_PAD_TRIANGLE },
+        { 'n', PS5_PAD_SQUARE },
+        { 'a', PS5_PAD_CROSS },
+        { 'q', PS5_PAD_CIRCLE },
     };
     const char *p;
     size_t next = 0, i;

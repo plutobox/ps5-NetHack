@@ -144,6 +144,11 @@ static int optfn_##a(int, int, boolean, char *, char *);
     NHOPTB(acoustics, Advanced, 0, opt_out, set_in_game,
            On, Yes, No, No, NoAlias, &flags.acoustics, Term_False,
            "can your character hear anything")
+#ifdef PS5_CONTROLLER
+    NHOPTB(aimconfirm, Advanced, 0, opt_in, set_in_game,
+           Off, Yes, No, No, NoAlias, &iflags.ps5_aimconfirm, Term_False,
+           "aim with the left stick and press Cross to move")
+#endif
  /* NHOPTC(align) -- moved to top */
     NHOPTC(align_message, Advanced, 20, opt_in, set_gameview,
                 Yes, Yes, No, Yes, NoAlias, "message window alignment")

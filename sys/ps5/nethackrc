@@ -7,7 +7,7 @@ OPTIONS=hilite_pet,hilite_pile,lit_corridor,showexp,time
 OPTIONS=menucolors,statushilites:10
 OPTIONS=perm_invent,msg_window:reversed
 OPTIONS=!mail,splash_screen
-OPTIONS=symset:DECgraphics,petattr:u,guicolor
+OPTIONS=symset:DECgraphics,petattr:underline,guicolor
 # The native title uses PixelHack tiles. The ELF payload falls back to text.
 OPTIONS=!ascii_map,tiled_map,tile_file:PixelHack.png
 # !extmenu: the native title's controller sends a

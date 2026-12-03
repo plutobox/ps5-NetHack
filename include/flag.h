@@ -477,6 +477,9 @@ struct instance_flags {
     boolean wc2_selectsaved;    /* display a menu of user's saved games */
     boolean wc2_darkgray;    /* try to use dark-gray color for black glyphs */
     boolean wc2_hitpointbar;  /* show graphical bar representing hit points */
+#ifdef PS5_CONTROLLER
+    boolean ps5_aimconfirm;     /* left stick aims, Cross moves */
+#endif
     boolean wc2_guicolor;       /* allow colours in gui (outside map) */
     int wc_mouse_support;       /* allow mouse support */
     int wc2_term_cols;          /* terminal width, in characters */

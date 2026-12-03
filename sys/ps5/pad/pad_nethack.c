@@ -60,3 +60,9 @@ ps5_pad_nh_inspect_key(void)
     return ps5_pad_look_cursor && program_state.input_state == getposInp
                ? gc.Cmd.spkeys[NHKF_GETPOS_PICK_V] : 0;
 }
+
+int
+ps5_pad_nh_aimconfirm(void)
+{
+    return iflags.ps5_aimconfirm != 0;
+}

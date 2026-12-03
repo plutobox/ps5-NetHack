@@ -352,6 +352,16 @@ static int hints_for(const struct ps5_pad_view *v, struct hint *h)
         hint_add(h, &n, PS5_PAD_CIRCLE, 0, "Close");
         return n;
     }
+    if (v->map_aim >= 0 && v->map_aim < 8
+        && v->layer != PS5_PAD_LAYER_L1) {
+        static const char *const directions[] = {
+            "N", "NE", "E", "SE", "S", "SW", "W", "NW"
+        };
+
+        hint_add(h, &n, PS5_PAD_CROSS, 0, directions[v->map_aim]);
+        hint_add(h, &n, PS5_PAD_R1, 0, "Run");
+        return n;
+    }
     if (v->layer != PS5_PAD_LAYER_NONE) /* the held layer, in gold */
         hint_add(h, &n, v->layer == PS5_PAD_LAYER_L1 ? PS5_PAD_L1 : PS5_PAD_R1,
                  1, "");

@@ -13,6 +13,7 @@ static const char *const button_names[PS5_PAD_BUTTON_COUNT] = {
 static const char *const context_names[PS5_PAD_CTX_COUNT] = {
     "map", "pages", "context", "menu_one", "menu_any", "text", "question",
     "prompt", "direction", "position", "more", "getline",
+    "quick_left", "quick_right",
 };
 
 const char *ps5_pad_button_name(enum ps5_pad_button button)
@@ -284,4 +285,46 @@ ps5_pad_bindings_find(const struct ps5_pad_bindings *b,
             return row;
     }
     return NULL;
+}
+
+int
+ps5_pad_bindings_override(struct ps5_pad_bindings *base,
+                          const struct ps5_pad_bindings *custom)
+{
+    int i, j, additions = 0;
+
+    for (i = 0; i < custom->count; ++i) {
+        const struct ps5_pad_binding *row = &custom->rows[i];
+        int quick = row->context == PS5_PAD_CTX_QUICK_LEFT
+                    || row->context == PS5_PAD_CTX_QUICK_RIGHT;
+        int trigger = row->context == PS5_PAD_CTX_MAP
+                      && ((row->button == PS5_PAD_L2 && row->layer != PS5_PAD_LAYER_L1)
+                          || (row->button == PS5_PAD_R2 && row->layer != PS5_PAD_LAYER_R1));
+
+        if (!(quick && row->layer == PS5_PAD_LAYER_NONE && row->button < 8)
+            && !trigger)
+            return -1;
+        if (row->has_long || (row->action.kind != PS5_PAD_ACT_CMD
+                             && !(row->action.kind == PS5_PAD_ACT_PAD
+                                  && strcmp(row->action.arg, "none") == 0)))
+            return -1;
+        if (!ps5_pad_bindings_find(base, row->context, row->layer, row->button))
+            ++additions;
+    }
+    if (base->count + additions > PS5_PAD_MAX_BINDINGS)
+        return -1;
+
+    for (i = 0; i < custom->count; ++i) {
+        const struct ps5_pad_binding *row = &custom->rows[i];
+
+        for (j = 0; j < base->count; ++j)
+            if (base->rows[j].context == row->context
+                && base->rows[j].layer == row->layer
+                && base->rows[j].button == row->button)
+                break;
+        if (j == base->count)
+            ++base->count;
+        base->rows[j] = *row;
+    }
+    return 0;
 }

@@ -2,15 +2,25 @@
 
 Native title controls
 ---------------------
-Move with the D-pad or left stick. Hold L2 to run. Cross acts on
-your square, Square picks up, Circle searches, and Triangle opens
-inventory. Hold L1 for item commands or R1 for fight and magic.
-Press Options to open the command pages and use L1 or R1 to switch
-pages. The button hints at the bottom describe the current controls.
+Move with the D-pad or left stick. L3 arms a run for the next
+direction. Cross acts on your square, Square picks up, Circle
+searches, Triangle repeats, and Touchpad opens inventory.
+Options opens the command pages. L1 and R1 switch pages.
 
-In a menu, use the D-pad or stick to highlight an entry. Cross
-chooses an entry in a single-choice menu or marks it in a list.
-Press Square to confirm a list selection. Circle cancels.
+Hold L1, press R1, and release either to open Right Quick.
+Reverse the order for Left Quick. Press Cross to choose or Circle
+to close. Press the second shoulder again to close its Quick menu.
+Pressing a different button while both are held skips the Quick menu.
+
+In a direction prompt, aim with either stick or step with D-pad
+Left/Right. Cross confirms, Circle cancels, and Triangle chooses
+yourself. D-pad Up/Down chooses up/down. Releasing a held trigger
+that opened the prompt confirms the aim or cancels with no aim.
+
+In a menu, use the D-pad or left stick to highlight an entry.
+The right stick scrolls by page. Cross chooses or marks an entry,
+Square accepts a list selection, and Circle cancels. In yes/no
+prompts, Triangle answers Yes and Square answers No.
 
 Configuration
 -------------
@@ -23,6 +33,19 @@ defaults from /app0/.nethackrc.
 For the ELF payload, edit /data/NetHack/.nethackrc. The template
 is also included in that package. Merge the examples you want
 into the existing file.
+
+Trigger and Quick bindings
+--------------------------
+For custom actions, create /data/nethack-ps5/gamepad.conf while the
+title is closed. Add only the rows you want to override. For example:
+
+  map - r2 cmd:throw "Throw" -
+  map L1 r2 pad:none "None" -
+  quick_left - triangle cmd:search "Search" -
+
+The Quick slot names start at north and run clockwise: triangle,
+right, circle, down, cross, left, square, up. Use quick_right for
+Right Quick. Use NetHack extended command names after cmd:.
 
 Map display
 -----------

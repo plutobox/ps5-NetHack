@@ -37,10 +37,17 @@ int ps5_pad_handle_event_at(const SDL_Event *e, uint32_t now_ms);
 /* Repeats, settles, long presses, radial timing and the context. */
 void ps5_pad_poll(uint32_t now_ms);
 /* The controller went away: nothing stays held. */
+/* Native ABI for the upstream GnollHack Aim and Confirm stepper. */
+enum ps5_pad_aim_op {
+    PS5_PAD_AIM_RESET, PS5_PAD_AIM_SET, PS5_PAD_AIM_SECTOR,
+    PS5_PAD_AIM_PRESS, PS5_PAD_AIM_RELEASE, PS5_PAD_AIM_POLL
+};
+void ps5_pad_set_aim_backend(int (*step)(int op, int value, uint32_t now));
 void ps5_pad_reset(void);
 
 /* What the overlay shows (pad_draw.c). */
 struct ps5_pad_view {
+    int map_aim; /* compass sector while Aim and Confirm is active */
     enum ps5_pad_context context;
     enum ps5_pad_layer layer;   /* held layer, NONE if none */
     int radial_open;            /* a radial is to be drawn */
