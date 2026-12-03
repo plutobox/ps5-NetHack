@@ -1930,6 +1930,10 @@ struct ext_func_tab extcmdlist[] = {
               dothrow, 0, NULL },
     { '\0',   "timeout", "look at timeout queue and hero's timed intrinsics",
               wiz_timeout_queue, IFBURIED | AUTOCOMPLETE | WIZMODECMD, NULL },
+#ifdef PS5_NATIVE
+    { '\0',   "tileset", "show tileset options",
+              doset_tileset, IFBURIED | GENERALCMD | NOFUZZERCMD, NULL },
+#endif
     { M('T'), "tip", "empty a container",
               dotip, AUTOCOMPLETE | CMD_M_PREFIX, NULL },
     { '\0',   "toggle", "toggle boolean option",

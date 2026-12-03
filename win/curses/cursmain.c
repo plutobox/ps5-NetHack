@@ -8,6 +8,9 @@
 #include "color.h"
 #include "wincurs.h"
 #include "curswins.h"
+#ifdef PS5_NATIVE
+#include "ps5tiles.h"
+#endif
 #ifdef CURSES_UNICODE
 #include <locale.h>
 #endif
@@ -55,6 +58,9 @@ static char *curses_get_color_string(void);
 struct window_procs curses_procs = {
     WPID(curses),
     (WC_ALIGN_MESSAGE | WC_ALIGN_STATUS | WC_COLOR | WC_INVERSE
+#ifdef PS5_NATIVE
+     | WC_ASCII_MAP | WC_TILED_MAP | WC_TILE_FILE | WC_TILE_WIDTH | WC_TILE_HEIGHT
+#endif
      | WC_HILITE_PET | WC_WINDOWCOLORS
 #ifdef NCURSES_MOUSE_VERSION /* (this macro name works for PDCURSES too) */
      | WC_MOUSE_SUPPORT
@@ -1026,6 +1032,21 @@ curses_print_glyph(
         }
     }
 
+#ifdef PS5_NATIVE
+    if (wid == NHW_MAP && iflags.wc_tiled_map) {
+        int background = -1;
+
+        if (!glyph_is_cmap(glyph) && bkglyphinfo->glyph != NO_GLYPH
+            && bkglyphinfo->glyph != GLYPH_UNEXPLORED
+            && bkglyphinfo->glyph != glyphinfo->glyph) {
+            glyph_info terrain = nul_glyphinfo;
+
+            map_glyphinfo(x, y, bkglyphinfo->glyph, 0, &terrain);
+            background = terrain.gm.tileidx;
+        }
+        ch = ps5_tile_char(glyphinfo->gm.tileidx, background, ch);
+    }
+#endif
     curses_putch(wid, x, y, ch,
 #ifdef ENHANCED_SYMBOLS
                  (SYMHANDLING(H_UTF8)
@@ -1270,6 +1291,14 @@ curses_preference_update(const char *pref)
 {
     boolean redo_main = FALSE, redo_status = FALSE;
 
+#ifdef PS5_NATIVE
+    if ((!strcmp(pref, "ascii_map") || !strcmp(pref, "tiled_map"))
+        && iflags.wc_tiled_map && !ps5_load_tiles(iflags.wc_tile_file)) {
+        iflags.wc_tiled_map = FALSE;
+        iflags.wc_ascii_map = TRUE;
+        pline("Unable to load the tileset. Choose a tile file first.");
+    }
+#endif
     if (!strcmp(pref, "align_status")
         || !strcmp(pref, "statuslines")
         || !strcmp(pref, "windowborders"))

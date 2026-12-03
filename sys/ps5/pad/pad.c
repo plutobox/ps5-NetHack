@@ -297,6 +297,8 @@ enum ps5_pad_context ps5_pad_hook_question(const char *prompt,
 int ps5_pad_hook_menu(const char *const *labels, const char *selectors,
                       int n)
 {
+    int item_actions = ps5_pad_context_radial_next == PS5_PAD_ITEM_ACTION_RADIAL;
+
     if (!ps5_pad_context_radial_next)
         return 0;
     ps5_pad_context_radial_next = 0;
@@ -309,7 +311,8 @@ int ps5_pad_hook_menu(const char *const *labels, const char *selectors,
         return 0;
     pad.radial = RADIAL_CONTEXT;
     /* opened while Cross is still down: choose on its release */
-    pad.radial_held = ps5_pad_chord_is_held(&pad.chord, PS5_PAD_CROSS);
+    pad.radial_held = !item_actions
+                      && ps5_pad_chord_is_held(&pad.chord, PS5_PAD_CROSS);
     pad.radial_button = PS5_PAD_CROSS;
     pad.dirty = 1;
     return 1;
@@ -343,6 +346,17 @@ static void run_action(const struct ps5_pad_action *a,
 {
     struct ps5_pad_out out;
     int i;
+
+    if (ctx == PS5_PAD_CTX_POSITION && is_pad_action(a, "inspect")) {
+        char key = ps5_pad_nh_inspect_key();
+
+        if (key) {
+            pad.waited = PS5_PAD_CTX_MAP;
+            send_char(key);
+            context_check();
+        }
+        return;
+    }
 
     ps5_pad_dispatch(a, ctx, move_dir, full,
                      ps5_pad_chord_is_held(&pad.chord, PS5_PAD_L2),
@@ -460,8 +474,8 @@ static void send_slice(const struct ps5_pad_slot *s)
         send_char(s->key);
 }
 
-/* A clicked radial takes the face buttons: Cross chooses the aimed slice,
- * Circle closes. */
+/* Cross confirms the aimed slice. A context radial also accepts its
+ * labeled shortcuts, including while the opening button is held. */
 static void clicked_press(enum ps5_pad_button button)
 {
     const struct ps5_pad_slot *aimed = aimed_slice();
@@ -496,12 +510,23 @@ static void clicked_press(enum ps5_pad_button button)
         else if (button == PS5_PAD_CIRCLE)
             send_char('\033');
         break;
-    case RADIAL_CONTEXT:
-        if (button == PS5_PAD_CROSS)
-            send_slice(aimed);
+    case RADIAL_CONTEXT: {
+        const struct ps5_pad_slot *slot = NULL;
+
+        if (button == PS5_PAD_CROSS && aimed)
+            slot = aimed;
+        else if (button < PS5_PAD_SLOTS && pad.slices.slots[button].used)
+            slot = &pad.slices.slots[button];
+        if (slot && slot->key)
+            send_slice(slot);
         else if (button == PS5_PAD_CIRCLE)
             send_char('\033');
+        else
+            break;
+        radial_close();
+        pad.stick_latched = pad.stick.octant >= 0;
         break;
+    }
     case RADIAL_DIRECTION: /* the d-pad and L1/R1 answer as bound */
         if (button == PS5_PAD_CROSS)
             send_char(aimed ? aimed->key : '.');
@@ -520,9 +545,10 @@ static void press(enum ps5_pad_button button, uint32_t now)
 
     pad.press_time[button] = now;
     context_check();
-    if (pad.radial != RADIAL_NONE && !pad.radial_held
-        && (pad.radial != RADIAL_DIRECTION || button == PS5_PAD_CROSS
-            || button == PS5_PAD_CIRCLE)) {
+    if (pad.radial == RADIAL_CONTEXT
+        || (pad.radial != RADIAL_NONE && !pad.radial_held
+            && (pad.radial != RADIAL_DIRECTION || button == PS5_PAD_CROSS
+                || button == PS5_PAD_CIRCLE))) {
         clicked_press(button);
         return;
     }

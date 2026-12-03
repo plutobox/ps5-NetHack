@@ -1,0 +1,21 @@
+NetHack PS5 sound effects
+
+Source: Polypiled's public/soundpacks/Default.soundpack.zip
+https://github.com/kafuji/Polypiled/tree/main/public/soundpacks
+
+The clips below were leveled for game playback, limited to two seconds,
+given a short end fade, and converted to 48 kHz stereo PCM WAV.
+The Pixabay clips are used as in-game sound effects under the Pixabay
+Content License: https://pixabay.com/service/license-summary/
+
+hit.wav: Sound Effect by Universfield from Pixabay (hit1.mp3)
+kill.wav: Sound Effect by DRAGON-STUDIO from Pixabay (dragon-studio-violent-sword-slice-393839.mp3)
+miss.wav: Sound Effect by freesound_community from Pixabay (swoosh1.mp3)
+door-open.wav: Sound Effect by DRAGON-STUDIO from Pixabay (open-door.mp3)
+door-close.wav: Sound Effect by DRAGON-STUDIO from Pixabay (close-door.mp3)
+stairs-down.wav: Sound Effect by freesound_community from Pixabay (down-stairs.mp3)
+stairs-up.wav: Sound Effect by freesound_community from Pixabay (stairs-up2.mp3)
+quaff.wav: Sound Effect by freesound_community from Pixabay (gulp1.mp3)
+gold.wav: Sound Effect by Mikhail Prokhorov from Pixabay (gold1.mp3)
+pickup.wav: Sound Effect by freesound_community from Pixabay (pickup1.mp3)
+splash.wav: Sound Effect by freesound_community from Pixabay (splash-small1.mp3)

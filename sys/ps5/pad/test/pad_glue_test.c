@@ -15,6 +15,7 @@
 
 int ps5_pad_here_trim;
 int ps5_pad_context_radial_next;
+static char stub_inspect_key;
 static enum ps5_pad_input stub_input = PS5_PAD_IN_COMMAND;
 
 int ps5_pad_nh_resolve(const char *ecname, char *key)
@@ -43,6 +44,11 @@ enum ps5_pad_input ps5_pad_nh_input(void)
 int ps5_pad_nh_number_pad(void)
 {
     return 0;
+}
+
+char ps5_pad_nh_inspect_key(void)
+{
+    return stub_inspect_key;
 }
 
 /* ---- the harness ---------------------------------------------------- */
@@ -196,10 +202,51 @@ static void test_glue_cross_tap_context_radial_stays(void)
     CHECK(keys()[0] == '\0');
     v = view_at(110);
     CHECK(v.radial_open && !v.radial_held);
-    stick(4, 200); /* south: Cross's slice, the first entry */
+    stick(6, 200); /* west: Square's slice, the second entry */
     ps5_pad_poll(260);
     button(J_CROSS, 1, 300);
-    CHECK(strcmp(keys(), "a") == 0);
+    CHECK(strcmp(keys(), "b") == 0);
+}
+
+static void test_glue_item_radial_requires_new_press(void)
+{
+    static const char *const labels[] = {
+        "Unwield", "Name item", "Drop", "Change letter",
+        "Throw", "Wear", "Swap weapon", "Look up",
+    };
+
+    fresh();
+    button(J_CROSS, 1, 10);
+    (void) keys();
+    ps5_pad_context_radial_next = PS5_PAD_ITEM_ACTION_RADIAL;
+    CHECK(ps5_pad_hook_menu(labels, "-cditWx/", 8) == 1);
+    ps5_pad_hook_push(PS5_PAD_CTX_CONTEXT_MENU);
+    stick(5, 200); /* southwest: the eighth slice */
+    ps5_pad_poll(260);
+    button(J_CROSS, 0, 270);
+    CHECK(keys()[0] == '\0');
+    button(J_CROSS, 1, 300);
+    CHECK(strcmp(keys(), "/") == 0);
+}
+
+static void test_glue_context_shortcut_while_cross_held(void)
+{
+    static const char *const labels[2] = { "Pick up", "Loot" };
+
+    fresh();
+    button(J_CROSS, 1, 10);
+    (void) keys();
+    ps5_pad_context_radial_next = 1;
+    CHECK(ps5_pad_hook_menu(labels, "ab", 2) == 1);
+    ps5_pad_hook_push(PS5_PAD_CTX_CONTEXT_MENU);
+    stick(4, 200); /* aim at Pick up while using the Loot shortcut */
+    ps5_pad_poll(260);
+    button(J_SQUARE, 1, 300);
+    CHECK(strcmp(keys(), "b") == 0);
+    ps5_pad_hook_pop(PS5_PAD_CTX_CONTEXT_MENU);
+    button(J_SQUARE, 0, 310);
+    button(J_CROSS, 0, 320);
+    CHECK(strcmp(keys(), "") == 0);
 }
 
 /* Act here held: aim and let go chooses (spec: the held context radial). */
@@ -341,6 +388,25 @@ static void test_glue_context_menu_of_one_chooses_it(void)
 
 /* Holding L1 with the radial showing and the stick on Eat (west), Cross
  * eats; it does not apply (L1+Cross).  Letting go of L1 adds nothing. */
+static void test_glue_r3_inspects_look_cursor_only(void)
+{
+    const int r3 = 8; /* SDL's PS5 R3 button index */
+
+    fresh();
+    button(r3, 1, 10);
+    CHECK(strcmp(keys(), "#glance\n") == 0);
+    button(r3, 0, 20);
+    stub_input = PS5_PAD_IN_GETPOS;
+    ps5_pad_poll(30);
+    button(r3, 1, 40);
+    CHECK(keys()[0] == '\0');
+    button(r3, 0, 50);
+    stub_inspect_key = ':';
+    button(r3, 1, 60);
+    CHECK(strcmp(keys(), ":") == 0);
+    stub_inspect_key = 0;
+}
+
 static void test_glue_cross_takes_highlighted_slice(void)
 {
     fresh();
@@ -399,10 +465,13 @@ static const struct test_case cases[] = {
     CASE(test_glue_r2_hold_aim_release_fires),
     CASE(test_glue_r2_hold_centred_cancels),
     CASE(test_glue_cross_tap_context_radial_stays),
+    CASE(test_glue_item_radial_requires_new_press),
+    CASE(test_glue_context_shortcut_while_cross_held),
     CASE(test_glue_cross_hold_aim_release_chooses),
     CASE(test_glue_direction_ends_with_prompt),
     CASE(test_glue_stick_unlatches_inside_radial),
     CASE(test_glue_question_buttons),
+    CASE(test_glue_r3_inspects_look_cursor_only),
     CASE(test_glue_cross_takes_highlighted_slice),
     CASE(test_glue_context_menu_of_one_chooses_it),
     CASE(test_glue_question_choices_in_prompt),

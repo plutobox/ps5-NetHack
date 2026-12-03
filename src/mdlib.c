@@ -236,6 +236,9 @@ static struct soundlib_information soundlib_opts[] = {
     /* Uses the classic Mac OS Sound Manager */
     { soundlib_mac68ksound, "soundlib_mac68ksound", "", FALSE },
 #endif
+#ifdef SND_LIB_PS5
+    { soundlib_ps5, "soundlib_ps5", "", FALSE },
+#endif
     { 0, 0, 0, FALSE },
 };
 #endif  /* !MAKEDEFS_C */

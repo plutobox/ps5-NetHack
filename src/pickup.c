@@ -1884,6 +1884,7 @@ pickup_object(
 
     if (uwep && uwep == obj)
         gm.mrg_to_wielded = TRUE;
+    Soundeffect(obj->oclass == COIN_CLASS ? se_pickup_gold : se_pickup_item, 55);
     pickup_prinv(obj, count, "lifting");
     if (obj->ghostly)
         fix_ghostly_obj(obj);

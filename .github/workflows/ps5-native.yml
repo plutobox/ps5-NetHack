@@ -138,6 +138,9 @@ jobs:
       - name: Build SDL2 for the native title
         working-directory: /home/runner/ps5-opengl
         run: |
+          # The OpenGL integration disables SDL audio by default. Use the
+          # PS5 AudioOut driver as in ps5-crawl.
+          sed -i 's/foreach(feature AUDIO RENDER/foreach(feature RENDER/' integration/SDL2/CMakeLists.txt
           python3 integration/SDL2/build.py native \
             --sdl-source "$RUNNER_TEMP/SDL" \
             --sdk-prefix "$HOME/ps5-opengl-sdk/ps5-opengl-sdk-$PS5_OPENGL_SDK_VERSION/sdk" \

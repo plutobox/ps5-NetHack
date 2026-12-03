@@ -11,8 +11,8 @@
  *   OpenGL window, no window surface.  We give PDCurses an off-screen
  *   surface and present it with OpenGL in place of SDL_UpdateWindowSurface.
  *   The game data is read-only at the title root, /app0; saves and scores go to
- *   /download0/nethack (NetHack's VAR_PLAYGROUND).  A title may not exit, so
- *   exit() waits for the player to close the title from the home screen.
+ *   /download0/nethack (NetHack's VAR_PLAYGROUND). The PS5 shell closes
+ *   or restarts the title after NetHack finishes its cleanup.
  */
 #include <SDL.h>
 #include <errno.h>
@@ -24,6 +24,7 @@
 #include <unistd.h>
 #ifdef PS5_NATIVE
 #include <GL/glcorearb.h>
+#include "ps5_marquee.h"
 #endif
 
 /* PDCursesMod's built-in 8x16 CP437 font (1bpp BMP), defined in pdcscrn.c */
@@ -991,10 +992,18 @@ static void present(void)
 static void refresh_hints(void)
 {
     int changed = hint_font && overlay && ps5_pad_overlay_dirty();
+    Uint32 now = SDL_GetTicks();
+
+    if (!ps5_popup_marquee_tick(now)) {
+        struct ps5_pad_view view;
+
+        ps5_pad_view_get(&view, now);
+        ps5_inventory_marquee_tick(now, view.context == PS5_PAD_CTX_MAP
+                                       && !view.radial_open);
+    }
 
     if (changed) {
-        SDL_Rect drawn = ps5_pad_draw_overlay(overlay, hint_font, hint_top,
-                                              SDL_GetTicks());
+        SDL_Rect drawn = ps5_pad_draw_overlay(overlay, hint_font, hint_top, now);
 
         upload_overlay(&drawn);
     }
@@ -1335,14 +1344,9 @@ int __wrap_SDL_UpdateWindowSurfaceRects(SDL_Window *w, const SDL_Rect *rects,
     return 0;
 }
 
-/* NetHack has saved or ended the game: say so, and how to leave. */
-static void farewell(int status)
+static void end_screen(const char *headline, const char *advice, int choices)
 {
     static const SDL_Color dim = { 150, 150, 165, 255 };
-    /* status 0 follows a save, but also quitting or dying */
-    const char *headline = status == 0 ? "Until next time."
-                                       : "NetHack has stopped.";
-    const char *advice = "Press the PS button and close NetHack to leave.";
     SDL_Rect all = { 0, 0, 0, 0 };
     int y;
 
@@ -1353,11 +1357,21 @@ static void farewell(int status)
     SDL_FillRect(screen, &all, SDL_MapRGB(screen->format, hint_background.r,
                                           hint_background.g,
                                           hint_background.b));
-    y = screen->h / 2 - 48;
+    y = screen->h / 2 - ((advice || choices) ? 48 : 16);
     hint_string((screen->w - (int) strlen(headline) * 16) / 2, y, headline,
                 hint_text);
-    hint_string((screen->w - (int) strlen(advice) * 16) / 2, y + 64, advice,
-                dim);
+    if (advice)
+        hint_string((screen->w - (int) strlen(advice) * 16) / 2, y + 64,
+                    advice, dim);
+    if (choices) {
+        int x = (screen->w - 192) / 2;
+
+        y += 64;
+        x = ps5_pad_draw_badge(screen, hint_font, x, y, PS5_PAD_CROSS, 0);
+        x = hint_string(x + 8, y, "Yes", dim);
+        x = ps5_pad_draw_badge(screen, hint_font, x + 32, y, PS5_PAD_CIRCLE, 0);
+        hint_string(x + 8, y, "No", dim);
+    }
     upload_rect(&all);
     {
         SDL_Rect none = { 0, 0, 0, 0 };
@@ -1368,42 +1382,103 @@ static void farewell(int status)
     present();
 }
 
-/* A native title may not exit: exit() raises SIGSYS.  NetHack has saved or
- * ended the game by now; wait for the player to close the title. */
+extern int sceSystemServiceLoadExec(const char *, const char *const *);
+static int offer_replay;
+
+void ps5_offer_replay(void)
+{
+    offer_replay = 1;
+}
+
+static int replay_choice(void)
+{
+    SDL_Event event;
+
+    if (!screen || !hint_font)
+        return 0;
+    SDL_SetEventFilter(NULL, NULL);
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    end_screen("Give it another go?", NULL, 1);
+    for (;;) {
+        while (__real_SDL_PollEvent(&event)) {
+            if (event.type == SDL_JOYDEVICEADDED)
+                SDL_JoystickOpen(event.jdevice.which);
+            else if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button < 2)
+                return event.jbutton.button == 0; /* SDL: Cross, Circle */
+            else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                SDL_Keycode key = event.key.keysym.sym;
+
+                if (key == SDLK_y || key == SDLK_RETURN)
+                    return 1;
+                if (key == SDLK_n || key == SDLK_ESCAPE)
+                    return 0;
+            } else if (event.type == SDL_QUIT)
+                return 0;
+        }
+        SDL_Delay(16);
+    }
+}
+
+/* NetHack has already written any saves and scores when it gets here. */
 void __wrap_exit(int status)
 {
-    printf("nethack: exited (status %d); close it from the home screen\n",
-           status);
-    fflush(stdout);
-    farewell(status);
+    int result;
+
+    printf("nethack: exited (status %d)\n", status);
+    if (status == 0 && offer_replay && replay_choice()) {
+        const char *const args[] = { "", NULL };
+        result = sceSystemServiceLoadExec("/app0/eboot.bin", args);
+
+        if (result == 0)
+            for (;;)
+                sceKernelUsleep(100000);
+        fprintf(stderr, "nethack: restart request failed (0x%x)\n", result);
+        status = 1;
+    }
+    end_screen(status == 0 ? "Until next time." : "NetHack has stopped.",
+               NULL, 0);
+    if (screen && hint_font)
+        sceKernelUsleep(1200000);
+    fflush(NULL);
+    result = sceSystemServiceLoadExec("exit", NULL);
+    if (result != 0) {
+        fprintf(stderr, "nethack: exit request failed (0x%x)\n", result);
+        end_screen("NetHack has stopped.",
+                   "Close NetHack from the PS5 home screen.", 0);
+    }
     for (;;)
-        sceKernelUsleep(1000000);
+        sceKernelUsleep(100000);
 }
 
 /* src/options.c: the options menu closed; keep what it changed. */
-void ps5_options_changed(const char *before, const char *after)
+int ps5_options_changed(const char *before, const char *after)
 {
     char *old_user = NULL, *new_user = NULL;
-    int changed = 0;
+    int changed = 0, saved = 1;
 
     if (ps5_userrc_read(PS5_USERRC_PATH, &old_user) < 0) {
         printf("options: cannot read %s (errno %d); changes not kept\n",
                PS5_USERRC_PATH, errno);
-        return;
+        return 0;
     }
     if (ps5_userrc_update(before, after, old_user, &new_user, &changed)
         != 0) {
+        saved = 0;
         printf("options: out of memory; changes not kept\n");
     } else if (changed) {
         mkdir(PS5_USERRC_DIR, 0755);
         if (ps5_userrc_write(PS5_USERRC_PATH, new_user) == 0)
             printf("options: saved to %s\n", PS5_USERRC_PATH);
-        else
+        else {
+            saved = 0;
             printf("options: cannot write %s (errno %d)\n",
                    PS5_USERRC_PATH, errno);
+        }
     }
     free(old_user);
     free(new_user);
+    return saved;
 }
 
 static void setup_playground(void)

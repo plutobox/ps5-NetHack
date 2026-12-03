@@ -7,6 +7,7 @@
 
 int ps5_pad_here_trim;
 int ps5_pad_context_radial_next;
+int ps5_pad_look_cursor;
 
 /* The key a command is bound to now, by extended-command name: NetHack's
  * own table, so number_pad and BIND are respected.  A meta key (M-p for
@@ -50,4 +51,12 @@ int
 ps5_pad_nh_number_pad(void)
 {
     return iflags.num_pad ? 1 : 0;
+}
+
+
+char
+ps5_pad_nh_inspect_key(void)
+{
+    return ps5_pad_look_cursor && program_state.input_state == getposInp
+               ? gc.Cmd.spkeys[NHKF_GETPOS_PICK_V] : 0;
 }

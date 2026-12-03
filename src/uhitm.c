@@ -620,6 +620,10 @@ known_hitum(
            be knocked into a different location */
         gn.notonhead = (mon->mx != gb.bhitpos.x || mon->my != gb.bhitpos.y);
         malive = hmon(mon, weapon, HMON_MELEE, dieroll);
+        if (!malive)
+            Soundeffect(se_melee_kill, 70);
+        else if (mon->mhp < oldhp)
+            Soundeffect(se_melee_hit, 60);
         if (malive) {
             /* monster still alive */
             if (!rn2(25) && mon->mhp < mon->mhpmax / 2
@@ -5200,6 +5204,7 @@ missum(
     struct attack *mattk,
     boolean wouldhavehit)
 {
+    Soundeffect(se_melee_miss, 45);
     if (wouldhavehit) /* monk is missing due to penalty for wearing suit */
         Your("armor is rather cumbersome...");
 

@@ -14,6 +14,9 @@
 #ifdef PS5_CONTROLLER
 #include "pad_hooks.h" /* sys/ps5/pad: the DualSense */
 #endif
+#ifdef PS5_NATIVE
+#include "ps5_marquee.h"
+#endif
 
 #if defined(FILENAME_CMP) && !defined(strcasecmp)
 #define strcasecmp FILENAME_CMP
@@ -64,8 +67,16 @@ typedef struct nhm {
     boolean reuse_accels;       /* Non-unique accelerators per page */
     boolean bottom_heavy;       /* display multi-page menu starting at end */
     boolean show_obj_syms;      /* handle iflags.menuobjsyms */
+#ifdef PS5_NATIVE
+    struct ps5_marquee marquee;
+    boolean marquee_needed;
+#endif
     struct nhm *prev_menu;      /* Pointer to previous menu */
     struct nhm *next_menu;      /* Pointer to next menu */
+#ifdef PS5_CONTROLLER
+    int character_aspect;
+    WINDOW *character_details;
+#endif
 } nhmenu;
 
 typedef enum menu_op_type {
@@ -112,9 +123,74 @@ static void ps5_menu_draw_focus(WINDOW *win, nhmenu *menu,
                                 char *selectors);
 static nhmenu_item *ps5_menu_first_on(nhmenu *menu, int page);
 static boolean ps5_menu_offer_radial(nhmenu *menu);
+static int ps5_menu_select_radial(nhmenu *menu, MENU_ITEM_P **selected);
 #endif
 
 static nhmenu *nhmenus = NULL;  /* NetHack menu array */
+
+#ifdef PS5_NATIVE
+static nhmenu *waiting_menu;
+static int waiting_page;
+
+static boolean
+marquee_item(const nhmenu_item *item)
+{
+    return item->identifier.a_void && glyph_is_object(item->glyphinfo.glyph);
+}
+
+static int
+menu_item_prefix(const nhmenu *menu, const nhmenu_item *item)
+{
+    return (item->identifier.a_void ? 4 : 0)
+           + (menu->show_obj_syms && item->glyphinfo.glyph != NO_GLYPH ? 2 : 0);
+}
+
+int
+ps5_popup_marquee_tick(uint32_t now)
+{
+    nhmenu *menu = waiting_menu;
+    nhmenu_item *item;
+    boolean changed = FALSE;
+    int old_y, old_x;
+
+    if (!menu)
+        return 0;
+    if (!menu->marquee_needed)
+        return 1;
+
+    unsigned previous = menu->marquee.step;
+    if (!ps5_marquee_tick(&menu->marquee, now))
+        return 1;
+    struct ps5_marquee prior = menu->marquee;
+    prior.step = previous;
+    getyx(activemenu, old_y, old_x);
+    for (item = menu->entries; item; item = item->next_item) {
+        if (item->page_num != waiting_page || !marquee_item(item))
+            continue;
+        int prefix = menu_item_prefix(menu, item);
+        int width = menu->width - prefix;
+        int hidden = (int) strlen(item->str) - width;
+        if (width <= 0 || hidden <= 0)
+            continue;
+        unsigned offset = ps5_marquee_offset(&menu->marquee, hidden);
+        if (offset == ps5_marquee_offset(&prior, hidden))
+            continue;
+        int y = item->line_num + 1, x = prefix + 1;
+        chtype attrs = mvwinch(activemenu, y, x) & A_ATTRIBUTES;
+
+        /* Keep the row's actual color and focus attributes. */
+        for (int col = 0; col < width; ++col)
+            mvwaddrawch(activemenu, y, x + col,
+                        attrs | (unsigned char) item->str[offset + col]);
+        changed = TRUE;
+    }
+    if (changed) {
+        wmove(activemenu, old_y, old_x);
+        wrefresh(activemenu);
+    }
+    return 1;
+}
+#endif
 
 /* maximum number of selector entries per page; if '$' is present
    it isn't counted toward maximum, so actual max per page is 53 */
@@ -620,6 +696,10 @@ curses_create_nhmenu(winid wid, unsigned long mbehavior)
         new_menu->reuse_accels = FALSE;
         new_menu->bottom_heavy = FALSE;
         new_menu->show_obj_syms = FALSE;
+#ifdef PS5_CONTROLLER
+        new_menu->character_aspect = 0;
+        new_menu->character_details = NULL;
+#endif
         return;
     }
 
@@ -634,6 +714,10 @@ curses_create_nhmenu(winid wid, unsigned long mbehavior)
     new_menu->reuse_accels = FALSE;
     new_menu->bottom_heavy = FALSE;
     new_menu->show_obj_syms = FALSE;
+#ifdef PS5_CONTROLLER
+    new_menu->character_aspect = 0;
+    new_menu->character_details = NULL;
+#endif
     new_menu->next_menu = NULL;
 
     if (nhmenus == NULL) {      /* no menus in memory yet */
@@ -816,6 +900,164 @@ curses_finalize_nhmenu(winid wid, const char *prompt)
 }
 
 
+#ifdef PS5_CONTROLLER
+#include "ps5_character_details.h"
+
+void
+curses_set_character_picker(winid wid, int aspect)
+{
+    nhmenu *menu = get_menu(wid);
+
+    if (menu)
+        menu->character_aspect = aspect;
+}
+
+/* A NULL window measures the same wrapped lines used for drawing. */
+static int
+character_detail_text(WINDOW *win, int row, int width, const char *text)
+{
+    while (*text) {
+        int len = (int) strlen(text);
+
+        if (len > width) {
+            len = width;
+            while (len > 0 && text[len] != ' ')
+                --len;
+            if (!len)
+                len = width;
+        }
+        if (win)
+            mvwaddnstr(win, row, 2, text, len);
+        ++row;
+        text += len;
+        while (*text == ' ')
+            ++text;
+    }
+    return row;
+}
+
+static int
+character_detail_card(WINDOW *win, int aspect, const nhmenu_item *item,
+                      int width)
+{
+    const char *title = item->str, *description = "";
+    int id = item->identifier.a_int, index = id - 1, row = 1;
+    const struct character_role_details *role = NULL;
+    char line[BUFSZ];
+    const char *gear;
+    int race;
+
+    if (index >= 0) {
+        switch (aspect) {
+        case RS_ROLE:
+            if (index < SIZE(character_roles))
+                role = &character_roles[index];
+            if (!strncmp(title, "an ", 3))
+                title += 3;
+            else if (!strncmp(title, "a ", 2))
+                title += 2;
+            break;
+        case RS_RACE:
+            if (index < SIZE(character_races))
+                description = character_races[index];
+            break;
+        case RS_GENDER:
+            if (index < SIZE(character_genders))
+                description = character_genders[index];
+            break;
+        case RS_ALGNMNT:
+            if (index < SIZE(character_alignments))
+                description = character_alignments[index];
+            break;
+        }
+    } else if (id == ROLE_RANDOM) {
+        description = "Let the game pick an eligible option.";
+    } else if (id == ROLE_NONE) {
+        description = "Exit character creation.";
+    } else if (id == RS_menu_arg(RS_filter)) {
+        description = "Change which character choices are eligible.";
+    } else {
+        description = "Choose this category before returning to the other choices.";
+    }
+
+    if (win)
+        wattron(win, A_BOLD);
+    row = character_detail_text(win, row, width, title) + 1;
+    if (win)
+        wattroff(win, A_BOLD);
+    if (!role)
+        return character_detail_text(win, row, width, description);
+
+    Snprintf(line, sizeof line, "Early game: %s", role->difficulty);
+    row = character_detail_text(win, row, width, line) + 1;
+    row = character_detail_text(win, row, width, role->playstyle) + 1;
+    gear = role->gear;
+    race = flags.initrace >= 0 && flags.initrace < NUM_RACES
+               ? races[flags.initrace].mnum : NON_PM;
+
+    if (roles[index].mnum == PM_RANGER) {
+        switch (race) {
+        case PM_HUMAN:
+            gear = "Dagger, bow, arrows, +2 cloak of displacement, cram rations.";
+            break;
+        case PM_ELF:
+            gear = "Elven dagger, bow, arrows and cloak, plus lembas wafers.";
+            break;
+        case PM_GNOME:
+            gear = "Dagger, crossbow, bolts, +2 cloak of displacement, cram rations.";
+            break;
+        case PM_ORC:
+            gear = "Orcish dagger, bow and arrows, +2 cloak of displacement, tripe.";
+            break;
+        }
+    } else if (roles[index].mnum == PM_VALKYRIE && race == PM_DWARF) {
+        gear = "+1 dwarvish spear, dagger, +3 small shield, ration.";
+    }
+    Snprintf(line, sizeof line, "Starting gear: %s", gear);
+    row = character_detail_text(win, row, width, line) + 1;
+    Snprintf(line, sizeof line, "Try: %s", role->try_tip);
+    row = character_detail_text(win, row, width, line);
+    Snprintf(line, sizeof line, "Avoid: %s", role->avoid_tip);
+    return character_detail_text(win, row, width, line);
+}
+
+static WINDOW *
+character_detail_window(WINDOW *picker, nhmenu *menu)
+{
+    int y, x, height, width, needed, right;
+    const nhmenu_item *item;
+
+    getbegyx(picker, y, x);
+    right = x + getmaxx(picker) + 1;
+    width = min(48, COLS - right - 1);
+    if (width >= 32) {
+        height = 0;
+        for (item = menu->entries; item; item = item->next_item)
+            if (item->identifier.a_void)
+                height = max(height, character_detail_card(
+                                      NULL, menu->character_aspect, item,
+                                      width - 4) + 1);
+        if (y + height <= LINES - 1)
+            return newwin(height, width, y, right);
+    }
+
+    width = min(64, COLS - 2);
+    if (width < 32)
+        return NULL;
+    height = 0;
+    for (item = menu->entries; item; item = item->next_item) {
+        if (item->identifier.a_void) {
+            needed = character_detail_card(NULL, menu->character_aspect, item,
+                                           width - 4) + 1;
+            height = max(height, needed);
+        }
+    }
+    if (height < y)
+        return newwin(height, width, y - height - 1, (COLS - width) / 2);
+    return NULL;
+}
+#endif
+
 /* Display a nethack menu, and return a selection, if applicable */
 
 int
@@ -855,6 +1097,11 @@ curses_display_nhmenu(
     menu_win_size(current_menu);
     menu_determine_pages(current_menu);
 
+#ifdef PS5_CONTROLLER
+    if (how == PICK_ONE && ps5_menu_offer_radial(current_menu))
+        return ps5_menu_select_radial(current_menu, _selected);
+#endif
+
     /* Display pre and post-game menus centered */
     if (svm.moves == 0 || program_state.gameover) {
         win = curses_create_window(wid, current_menu->width,
@@ -865,7 +1112,17 @@ curses_display_nhmenu(
     }
 
     curses_set_wid_colors(wid, win);
+#ifdef PS5_CONTROLLER
+    if (win && how == PICK_ONE && current_menu->character_aspect)
+        current_menu->character_details = character_detail_window(win, current_menu);
+#endif
     num_chosen = menu_get_selections(win, current_menu, how);
+#ifdef PS5_CONTROLLER
+    if (current_menu->character_details) {
+        curses_destroy_win(current_menu->character_details);
+        current_menu->character_details = NULL;
+    }
+#endif
     curses_destroy_win(win);
 
     if (num_chosen > 0) {
@@ -1026,6 +1283,10 @@ menu_is_multipage(nhmenu *menu, int width, int height)
             /* Add space for accelerator */
             num_lines = curses_num_lines(menu_item_ptr->str, width - 4);
         }
+#ifdef PS5_NATIVE
+        if (marquee_item(menu_item_ptr))
+            num_lines = 1;
+#endif
         menu_item_ptr->num_lines = num_lines;
         curline += num_lines;
         menu_item_ptr = menu_item_ptr->next_item;
@@ -1074,6 +1335,10 @@ menu_determine_pages(nhmenu *menu)
             /* Add space for accelerator */
             num_lines = curses_num_lines(menu_item_ptr->str, width - 4);
         }
+#ifdef PS5_NATIVE
+        if (marquee_item(menu_item_ptr))
+            num_lines = 1;
+#endif
         menu_item_ptr->num_lines = num_lines;
         curline += num_lines;
         if (curline > page_end || accel_per_page > MAX_ACCEL_PER_PAGE) {
@@ -1294,6 +1559,10 @@ menu_display_page(
     }
 
     werase(win);
+#ifdef PS5_NATIVE
+    menu->marquee = (struct ps5_marquee) { 0 };
+    menu->marquee_needed = FALSE;
+#endif
 
     if (menu->prompt && *menu->prompt) {
         num_lines = curses_num_lines(menu->prompt, menu->width);
@@ -1381,14 +1650,24 @@ menu_display_page(
 	if (color != NONE || attr != A_NORMAL)
             curses_menu_color_attr(win, color, attr, ON);
 
-        num_lines = curses_num_lines(menu_item_ptr->str, entry_cols);
-        for (count = 0; count < num_lines; count++) {
-            if (menu_item_ptr->str && *menu_item_ptr->str) {
-                tmpstr = curses_break_str(menu_item_ptr->str,
-                                          entry_cols, count + 1);
-                mvwprintw(win, menu_item_ptr->line_num + count + 1, start_col,
-                          "%s", tmpstr);
-                free(tmpstr);
+#ifdef PS5_NATIVE
+        if (marquee_item(menu_item_ptr)) {
+            mvwprintw(win, menu_item_ptr->line_num + 1, start_col,
+                      "%.*s", entry_cols, menu_item_ptr->str);
+            if (entry_cols > 0 && strlen(menu_item_ptr->str) > (size_t) entry_cols)
+                menu->marquee_needed = TRUE;
+        } else
+#endif
+        {
+            num_lines = curses_num_lines(menu_item_ptr->str, entry_cols);
+            for (count = 0; count < num_lines; count++) {
+                if (menu_item_ptr->str && *menu_item_ptr->str) {
+                    tmpstr = curses_break_str(menu_item_ptr->str,
+                                              entry_cols, count + 1);
+                    mvwprintw(win, menu_item_ptr->line_num + count + 1,
+                              start_col, "%s", tmpstr);
+                    free(tmpstr);
+                }
             }
         }
         if (color != NONE || attr != A_NORMAL) {
@@ -1588,16 +1867,21 @@ menu_get_selections(WINDOW *win, nhmenu *menu, int how)
 #ifdef PS5_CONTROLLER
     pad_menu.focus = NULL;
     pad_menu.count = -1L;
-    if (how == PICK_ONE && ps5_menu_offer_radial(menu))
-        pad_ctx = PS5_PAD_CTX_CONTEXT_MENU; /* chosen on the radial */
-    else if (how != PICK_NONE)
+    if (how != PICK_NONE)
         pad_menu.focus = ps5_menu_first_on(menu, curpage);
     ps5_pad_hook_push(pad_ctx);
     ps5_menu_draw_focus(win, menu, &pad_menu, curpage, selectors);
 #endif
 
     while (!dismiss) {
+#ifdef PS5_NATIVE
+        waiting_menu = menu;
+        waiting_page = curpage;
+#endif
         curletter = curses_getch();
+#ifdef PS5_NATIVE
+        waiting_menu = NULL;
+#endif
 
         if (curletter == ERR) {
             iflags.term_gone = 1;
@@ -1978,10 +2262,25 @@ ps5_menu_draw_focus(WINDOW *win, nhmenu *menu, struct ps5_menu_state *st,
     if (st->focus && st->focus->page_num != curpage)
         st->focus = ps5_menu_first_on(menu, curpage);
     menu_display_page(win, menu, curpage, selectors, (char *) 0);
+    if (menu->character_details) {
+        WINDOW *details = menu->character_details;
+
+        werase(details);
+        curses_set_wid_colors(menu->wid, details);
+        curses_toggle_color_attr(details, DIALOG_BORDER_COLOR, NONE, ON);
+        box(details, 0, 0);
+        curses_toggle_color_attr(details, DIALOG_BORDER_COLOR, NONE, OFF);
+        if (st->focus)
+            (void) character_detail_card(details, menu->character_aspect,
+                                         st->focus, getmaxx(details) - 4);
+        wnoutrefresh(details);
+    }
     if (st->focus) {
         mvwchgat(win, st->focus->line_num + 1, 1, menu->width, A_REVERSE, 0,
                  NULL);
         wrefresh(win);
+    } else if (menu->character_details) {
+        doupdate();
     }
 }
 
@@ -2105,29 +2404,75 @@ ps5_menu_op(WINDOW *win, nhmenu *menu, int how, struct ps5_menu_state *st,
     return dismiss;
 }
 
-/* The #herecmdmenu menu as a radial: offered every pick-one menu, taken
-   only when src/cmd.c marked it (ps5_pad_context_radial_next) and it fits
-   eight slices on one page. */
+/* Context and item-action menus can opt in to the eight-slice radial. */
 static boolean
 ps5_menu_offer_radial(nhmenu *menu)
 {
+    boolean item_actions =
+        ps5_pad_context_radial_next == PS5_PAD_ITEM_ACTION_RADIAL;
     const char *labels[8];
     char keys[8];
-    nhmenu_item *item;
-    int n = 0;
+    nhmenu_item *entries[8], *item;
+    int n = 0, i;
 
+    if (!ps5_pad_context_radial_next)
+        return FALSE;
     for (item = menu->entries; item; item = item->next_item) {
         if (!ps5_menu_selectable(item))
             continue;
-        if (n < 8) {
+        if (n == SIZE(keys))
+            break;
+        labels[n] = item_actions
+                    ? ps5_item_action_label(item->identifier.a_int) : NULL;
+        if (!labels[n])
             labels[n] = item->str ? item->str : "";
-            keys[n] = item->accelerator;
-        }
-        n++;
+        keys[n] = item->accelerator ? item->accelerator : (char) ('a' + n);
+        entries[n++] = item;
     }
-    if (menu->num_pages > 1)
-        n = 99;
-    return ps5_pad_hook_menu(labels, keys, n) ? TRUE : FALSE;
+    if (item || menu->num_pages > 1 || (item_actions && n == 1))
+        n = 0;
+    for (i = 1; i < n; ++i)
+        if (memchr(keys, keys[i], i)) {
+            n = 0;
+            break;
+        }
+    if (!ps5_pad_hook_menu(labels, keys, n))
+        return FALSE;
+    for (i = 0; i < n; ++i)
+        entries[i]->accelerator = keys[i];
+    return TRUE;
+}
+
+/* Read radial choices without creating or refreshing a curses popup. */
+static int
+ps5_menu_select_radial(nhmenu *menu, MENU_ITEM_P **selected)
+{
+    const nhmenu_item *item;
+    int key, result = -1;
+
+    ps5_pad_hook_push(PS5_PAD_CTX_CONTEXT_MENU);
+    for (;;) {
+        key = curses_getch();
+        if (key == ERR) {
+            iflags.term_gone = 1;
+            break;
+        }
+        if (key == '\033')
+            break;
+
+        for (item = menu->entries; item; item = item->next_item)
+            if (ps5_menu_selectable(item) && key == item->accelerator)
+                break;
+        if (item) {
+            *selected = (MENU_ITEM_P *) alloc(sizeof **selected);
+            (*selected)->item = item->identifier;
+            (*selected)->count = -1;
+            result = 1;
+            break;
+        }
+    }
+    ps5_pad_hook_pop(PS5_PAD_CTX_CONTEXT_MENU);
+    return result;
 }
 #endif /* PS5_CONTROLLER */
 

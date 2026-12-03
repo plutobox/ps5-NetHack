@@ -13,6 +13,9 @@
 #include "cursmisc.h"
 #include "curswins.h"
 #include "cursstat.h"
+#ifdef PS5_NATIVE
+#include "ps5tiles.h"
+#endif
 
 /* Window handling for curses interface */
 
@@ -536,6 +539,25 @@ curs_destroy_all_wins(void)
 
 /* Print a single character in the given window at the given coordinates */
 
+#ifdef PS5_NATIVE
+static void
+write_tile_cells(int first, int last, int sx, int ex, int y, int py,
+                 int border, int tile_width, int text_width)
+{
+    int end = ((last - sx + 1) * tile_width - 1) / text_width;
+    int limit = getmaxx(mapwin) - border;
+
+    for (int col = (first - sx) * tile_width / text_width;
+         col <= end && col + border < limit; ++col) {
+        int x = sx + col * text_width / tile_width;
+        int right = x < ex ? map[y][x + 1].ch : ' ';
+        int ch = ps5_tile_slice(y, col, map[y][x].ch, right);
+
+        mvwaddrawch(mapwin, py + border, col + border, ch);
+    }
+}
+#endif
+
 void
 curses_putch(winid wid, int x, int y, int ch,
 #ifdef ENHANCED_SYMBOLS
@@ -575,6 +597,15 @@ curses_putch(winid wid, int x, int y, int ch,
     (void) curses_map_borders(&sx, &sy, &ex, &ey, -1, -1);
 
     if ((x >= sx) && (x <= ex) && (y >= sy) && (y <= ey)) {
+#ifdef PS5_NATIVE
+        int text_width, tile_width = ps5_tile_size(&text_width);
+
+        if (tile_width) {
+            write_tile_cells(x, x, sx, ex, y, y - sy, border,
+                             tile_width, text_width);
+            return;
+        }
+#endif
         if (border) {
             x++;
             y++;
@@ -957,6 +988,18 @@ curses_draw_map(int sx, int sy, int ex, int ey)
     }
 #endif /* MAP_SCROLLBARS */
 
+#ifdef PS5_NATIVE
+    {
+        int text_width, tile_width = ps5_tile_size(&text_width);
+
+        if (tile_width) {
+            for (cury = sy; cury <= ey; ++cury)
+                write_tile_cells(sx, ex, sx, ex, cury, cury - sy, bspace,
+                                 tile_width, text_width);
+            return;
+        }
+    }
+#endif
     for (curx = sx; curx <= ex; curx++) {
         for (cury = sy; cury <= ey; cury++) {
             write_char(mapwin, curx - sx + bspace, cury - sy + bspace,
@@ -1020,6 +1063,17 @@ curses_map_borders(int *sx, int *sy, int *ex, int *ey, int ux, int uy)
 
     curses_get_window_size(MAP_WIN, &height, &width);
 
+#ifdef PS5_NATIVE
+    {
+        int text_width, tile_width = ps5_tile_size(&text_width);
+
+        if (tile_width) {
+            width = width * text_width / tile_width;
+            if (width < 1)
+                width = 1;
+        }
+    }
+#endif
 #ifdef MAP_SCROLLBARS
     if (width < COLNO) {
         height--;               /* room for horizontal scrollbar */

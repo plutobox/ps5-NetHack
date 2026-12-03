@@ -1,21 +1,21 @@
 # NetHack options for the PS5 port. The payload reads them from
-# /data/NetHack/.nethackrc, which you can edit; the native title ships them
-# read-only in /app0.
+# /data/NetHack/.nethackrc. The native title ships these defaults in /app0
+# and reads player overrides from /data/nethack-ps5/nethackrc.
 OPTIONS=windowtype:curses
 OPTIONS=color,number_pad:0,autopickup,pickup_types:$?!/="+
 OPTIONS=hilite_pet,hilite_pile,lit_corridor,showexp,time
 OPTIONS=menucolors,statushilites:10
 OPTIONS=perm_invent,msg_window:reversed
-OPTIONS=!mail,!splash_screen
-OPTIONS=symset:DECgraphics
-# No tutorial question.  !extmenu: the native title's controller sends a
+OPTIONS=!mail,splash_screen
+OPTIONS=symset:DECgraphics,petattr:u,guicolor
+# The native title uses PixelHack tiles. The ELF payload falls back to text.
+OPTIONS=!ascii_map,tiled_map,tile_file:PixelHack.png
+# !extmenu: the native title's controller sends a
 # command without a key as '#', its name and Return (sys/ps5/pad), which
 # the extended-command menu would not take; Options opens the controller's
 # own command pages instead.
-OPTIONS=!extmenu,!tutorial
-# "What do you want to eat?" and the like open a menu of the likely items
-# straight away, rather than asking for an inventory letter.
-OPTIONS=force_invmenu
+OPTIONS=!extmenu
+OPTIONS=!force_invmenu
 # Keep the files a game needs to be recovered: closing the native title
 # from the home screen ends it without saving.  idlecheckpoint brings them
 # up to date whenever the game has waited ten seconds for a command, so a

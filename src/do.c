@@ -1616,6 +1616,9 @@ goto_level(
     if (!nhfp)
         return;
 
+    if (at_stairs)
+        Soundeffect(up ? se_stairs_up : se_stairs_down, 55);
+
     /* discard context which applies to the level we're leaving;
        for lock-picking, container may be carried, in which case we
        keep context; if on the floor, it's about to be saved+freed and

@@ -1289,6 +1289,7 @@ extern boolean pmatchz(const char *, const char *) NONNULLPTRS;
 /* ### iactions.c ### */
 
 extern int itemactions(struct obj *otmp) NONNULLARG1;
+extern boolean item_equipment_stats(struct obj *, char *, boolean) NONNULLARG12;
 
 /* ### insight.c ### */
 
@@ -2341,13 +2342,16 @@ extern void freeroleoptvals(void);
 extern char *get_option_value(const char *, boolean) NONNULLARG1;
 extern int doset_simple(void);
 extern int doset(void);
+#ifdef PS5_NATIVE
+extern int doset_tileset(void);
+#endif
 extern int dotogglepickup(void);
 extern int toggle_bool_option(const char *);
 extern void option_help(void);
 extern void all_options_strbuf(strbuf_t *) NONNULLARG1;
 #ifdef PS5_NATIVE
 /* sys/ps5/ps5main.c: the options menu closed (sys/ps5/userrc/userrc.h) */
-extern void ps5_options_changed(const char *, const char *);
+extern int ps5_options_changed(const char *, const char *);
 #endif
 extern void next_opt(winid, const char *) NONNULLARG2;
 extern int fruitadd(char *, struct fruit *) NONNULLARG1;
@@ -3764,6 +3768,7 @@ extern int vms_get_saved_games(const char *, char ***);
 extern const char *weapon_descr(struct obj *) NONNULLARG1;
 extern int hitval(struct obj *, struct monst *) NONNULLARG12;
 extern int dmgval(struct obj *, struct monst *) NONNULLARG12;
+extern void weapon_base_damage(int, boolean, char *) NONNULLARG3;
 extern int special_dmgval(struct monst *, struct monst *, long, long *) NONNULLARG12;
 extern void silver_sears(struct monst *, struct monst *, long) NONNULLARG2;
 extern struct obj *select_rwep(struct monst *) NONNULLARG1;

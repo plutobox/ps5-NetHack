@@ -9,6 +9,9 @@
  */
 
 #include "hack.h"
+#ifdef PS5_CONTROLLER
+#include "pad_hooks.h"
+#endif
 #include "dlb.h"
 
 staticfn boolean is_swallow_sym(int);
@@ -46,7 +49,13 @@ staticfn void hmenu_dowhatis(void);
 staticfn void hmenu_dowhatdoes(void);
 staticfn void hmenu_doextlist(void);
 staticfn void domenucontrols(void);
-#ifdef PORT_HELP
+#ifdef PS5_PORT_HELP
+staticfn void
+ps5_port_help(void)
+{
+    display_file("porthelp", FALSE);
+}
+#elif defined(PORT_HELP)
 extern void port_help(void);
 #endif
 staticfn char *setopt_cmd(char *) NONNULL NONNULLARG1;
@@ -1907,7 +1916,13 @@ do_look(int mode, coord *click_cc)
                 else
                     pline("Pick %s.", what_is_a_location);
 
+#ifdef PS5_CONTROLLER
+                ps5_pad_look_cursor = 1;
+#endif
                 ans = getpos(&cc, quick, what_is_a_location);
+#ifdef PS5_CONTROLLER
+                ps5_pad_look_cursor = 0;
+#endif
                 if (ans < 0 || cc.x < 0)
                     break; /* done */
                 flags.verbose = FALSE; /* only print long question once */
@@ -2846,7 +2861,9 @@ static const struct {
     { dispfile_usagehelp, "Description of NetHack's command line." },
     { dispfile_license, "The NetHack license." },
     { docontact, "Support information." },
-#ifdef PORT_HELP
+#ifdef PS5_PORT_HELP
+    { ps5_port_help, "PS5 controls and configuration." },
+#elif defined(PORT_HELP)
     { port_help, "%s-specific help and commands." },
 #endif
     { dispfile_debughelp, "List of wizard-mode commands." },

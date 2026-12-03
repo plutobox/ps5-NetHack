@@ -55,6 +55,8 @@ void ps5_pad_view_get(struct ps5_pad_view *v, uint32_t now_ms);
 const struct ps5_pad_bindings *ps5_pad_bindings_get(void);
 /* 1 once if what the overlay shows has changed since the last call. */
 int ps5_pad_overlay_dirty(void);
+int ps5_pad_draw_badge(SDL_Surface *surface, SDL_Surface *font, int x, int y,
+                       int button, int gold);
 /* pad_draw.c: clear the overlay (RGBA, the screen's size) and draw the hint
  * strip from row `top` down and any radial above it, with the 2x CP437
  * font; returns the area drawn. */

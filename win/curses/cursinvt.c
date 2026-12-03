@@ -7,6 +7,12 @@
 #include "hack.h"
 #include "wincurs.h"
 #include "cursinvt.h"
+#ifdef PS5_NATIVE
+#include "ps5_marquee.h"
+
+static struct ps5_marquee inventory_marquee;
+static boolean inventory_marquee_needed;
+#endif
 
 static void curs_invt_updated(WINDOW *);
 static unsigned pi_article_skip(const char *);
@@ -84,6 +90,9 @@ curs_update_invt(int arg)
 
     /* clear anything displayed from previous update */
     werase(win);
+#ifdef PS5_NATIVE
+    inventory_marquee = (struct ps5_marquee) { 0 };
+#endif
 
     if (!arg) {
         /*
@@ -111,6 +120,9 @@ curs_update_invt(int arg)
         /* previous data is still valid; let player interactively scroll it */
         do {
             scrollingdone = curs_scroll_invt(win);
+#ifdef PS5_NATIVE
+            inventory_marquee = (struct ps5_marquee) { 0 };
+#endif
             curs_invt_updated(win);
         } while (!scrollingdone);
 
@@ -130,6 +142,27 @@ curs_invt_updated(WINDOW *win)
 
     wnoutrefresh(win);
 }
+
+#ifdef PS5_NATIVE
+void
+ps5_inventory_marquee_tick(uint32_t now, int visible)
+{
+    WINDOW *win;
+
+    if (!visible || !inventory_marquee_needed || pi.coloffset
+        || !pi.inuseindx || !iflags.perm_invent
+        || !(win = curses_get_nhwin(INV_WIN)))
+        return;
+    if (ps5_marquee_tick(&inventory_marquee, now)) {
+        int y, x;
+
+        getsyx(y, x);
+        curs_invt_updated(win);
+        setsyx(y, x);
+        doupdate();
+    }
+}
+#endif
 
 /* scroll persistent inventory window forwards or backwards or side-to-side */
 static int
@@ -333,7 +366,7 @@ static void
 curs_show_invt(WINDOW *win)
 {
     const char *str;
-    char accelerator, tmpbuf[BUFSZ];
+    char accelerator, row_indicator[BUFSZ] = "", col_indicator[BUFSZ] = "";
     int attr, color;
     unsigned lineno, stroffset, widest, left_col, right_col,
         first_shown = 0, last_shown = 0, item_count = 0, xtra_line = 0;
@@ -349,6 +382,9 @@ curs_show_invt(WINDOW *win)
     widest = pi.widest;
     left_col = pi.coloffset + 1;
     right_col = left_col + (unsigned) width - 1;
+#ifdef PS5_NATIVE
+    inventory_marquee_needed = FALSE;
+#endif
 
     /*
      * If there will be any blank lines left at the bottom, sometimes
@@ -369,9 +405,25 @@ curs_show_invt(WINDOW *win)
         xtra_line = 1;
     }
 
-    for (lineno = 0; lineno < pi.rowoffset; ++lineno)
-        if (pi.array[lineno].letter)
-            ++item_count;
+    for (lineno = 0; lineno < pi.inuseindx; ++lineno) {
+        if (!pi.array[lineno].letter)
+            continue;
+        ++item_count;
+        if (lineno >= pi.rowoffset
+            && lineno - pi.rowoffset + xtra_line < (unsigned) height) {
+            if (!first_shown)
+                first_shown = item_count;
+            last_shown = item_count;
+        }
+    }
+    if (pi.inuseindx > (unsigned) height)
+        Sprintf(row_indicator, "%c%u-%u of %u%c",
+                first_shown > 1 ? '<' : '[', first_shown, last_shown, item_count,
+                last_shown < item_count ? '>' : ']');
+    if (widest > (unsigned) width)
+        Sprintf(col_indicator, "%c%u-%u of %u%c",
+                left_col > 1 ? '{' : '[', left_col, right_col, widest,
+                right_col < widest ? '}' : ']');
 
     for (lineno = pi.rowoffset; lineno < pi.inuseindx; ++lineno) {
         str = pi.array[lineno].invtxt;
@@ -380,9 +432,6 @@ curs_show_invt(WINDOW *win)
         color = pi.array[lineno].color;
         if (color == NO_COLOR)
             color = NONE;
-
-        if (accelerator)
-            ++item_count;
 
         /* Figure out where to draw the line */
         y = (int) (lineno + xtra_line - pi.rowoffset) + border;
@@ -396,9 +445,6 @@ curs_show_invt(WINDOW *win)
 
         stroffset = 0;
         if (accelerator) { /* inventory item line */
-            if (!first_shown)
-                first_shown = item_count;
-            last_shown = item_count;
             /* despite being shown as a menu, nothing is selectable from the
                persistent inventory window so avoid the usual highlighting
                of inventory letters */
@@ -416,9 +462,23 @@ curs_show_invt(WINDOW *win)
             stroffset = pi_article_skip(str); /* to skip "a "/"an "/"the " */
             /* if/when scrolled right, invtxt for item lines gets shifted */
             stroffset += pi.coloffset;
+#ifdef PS5_NATIVE
+            if (y == border)
+                available_width -= (int) strlen(col_indicator);
+            if (y == height - 1 + border)
+                available_width = min(available_width,
+                    width - 4 - (int) strlen(row_indicator));
+            if (available_width > 0 && !pi.coloffset
+                && strlen(str) > stroffset + (unsigned) available_width) {
+                unsigned hidden = strlen(str) - stroffset - available_width;
+
+                inventory_marquee_needed = TRUE;
+                stroffset += ps5_marquee_offset(&inventory_marquee, hidden);
+            }
+#endif
         }
 
-        if (stroffset < strlen(str)) {
+        if (available_width > 0 && stroffset < strlen(str)) {
             curses_menu_color_attr(win, color, attr, ON);
             wprintw(win, "%.*s", available_width, str + stroffset);
             curses_menu_color_attr(win, color, attr, OFF);
@@ -441,11 +501,7 @@ curs_show_invt(WINDOW *win)
             wmove(win, y, x);
             wclrtoeol(win);
         }
-        Sprintf(tmpbuf, "%c%u-%u of %u%c",
-                (first_shown > 1) ? '<' : '[',
-                first_shown, last_shown, item_count,
-                (last_shown < item_count) ? '>' : ']');
-        mvwaddstr(win, y, x + (width - (int) strlen(tmpbuf)), tmpbuf);
+        mvwaddstr(win, y, x + (width - (int) strlen(row_indicator)), row_indicator);
     }
     if (widest > (unsigned) width) {
         /*
@@ -456,11 +512,8 @@ curs_show_invt(WINDOW *win)
          * so we won't be obscuring an item, but that might not be the
          * situation on page 2 and definitely won't be if 'sortpack' is Off.
          */
-        Sprintf(tmpbuf, "%c%u-%u of %u%c",
-                (left_col > 1) ? '{' : '[',
-                left_col, right_col, widest,
-                (right_col < widest) ? '}' : ']');
-        mvwaddstr(win, border, x + (width - (int) strlen(tmpbuf)), tmpbuf);
+        mvwaddstr(win, border, x + (width - (int) strlen(col_indicator)),
+                  col_indicator);
     }
     return;
 }

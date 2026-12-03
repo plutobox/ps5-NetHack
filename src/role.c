@@ -2838,6 +2838,12 @@ plsel_startmenu(int ttyrows, int aspect)
         panic("could not create role selection window");
     start_menu(win, MENU_BEHAVE_STANDARD);
 
+#if defined(PS5_CONTROLLER) && defined(CURSES_GRAPHICS)
+    if (!strcmp(windowprocs.name, "curses") && aspect >= RS_ROLE
+        && aspect <= RS_ALGNMNT)
+        curses_set_character_picker(win, aspect);
+#endif
+
     add_menu_str(win, qbuf);
     if (maybe_skip_seps(ttyrows, aspect) != 2)
         add_menu_str(win, "");

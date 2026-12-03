@@ -37,8 +37,8 @@ button is never used: the console keeps it for captures.
 
 - **Left stick:** walk, 8 ways; hold to keep walking. **L2 held** with a
   direction: run.
-- **R2:** fire what is quivered. **L3:** look at something. **R3:** do the
-  last command again. **Touchpad:** message history.
+- **R2:** fire what is quivered. **L3:** open the look cursor. **R3:** open the look
+  cursor or inspect the square it is on. **Touchpad:** message history.
 - **Right stick pushed + ✕:** act on the square next to you that way (open a
   door, chat, loot).
 - **Options:** the command pages: every other command, by group, in a
@@ -72,12 +72,23 @@ close the game from the home screen without saving, NetHack offers to
 recover it next time. It resumes where you left it: the game checkpoints
 whenever it has waited ten seconds for a command (`idlecheckpoint`).
 
+After a character dies and the scores are shown, **Give it another go?**
+offers Cross to start a fresh game or Circle to return to the PS5 home
+screen. Saving or quitting returns to the home screen automatically.
+
 ### Build and install
 
 On Linux or WSL with `clang-18 lld-18 llvm-18 libclang-rt-18-dev cmake
 ninja-build`, after setting up the same toolchain as
 `.github/workflows/ps5-native.yml` (ps5-native-app-boilerplate, ps5-opengl
 and its SDK and SDL2, mihawk-99's platform layer):
+
+The native title requires SDL2 with the PS5 AudioOut driver enabled. In
+ps5-opengl 1.0.2, remove `AUDIO` from the disabled feature list in
+`integration/SDL2/CMakeLists.txt` before running its native SDL2 build.
+The GitHub workflow does this already. If you installed the resulting
+SDL2 SDK elsewhere, pass its path as `PS5_SDL2_PREFIX` to the compile and
+package steps.
 
 ```sh
 cd sys/ps5
@@ -93,6 +104,33 @@ deploy` does both steps with PS5_Vulkan's `tools/deploy-title-folder.py`
 skips files already on the console at the same size).
 
 ### Options
+
+Open **System → Help → PS5 controls and configuration** for the port
+reference. See [nethackrc.template](nethackrc.template) for personal
+configuration examples.
+
+Sound effects are enabled by default. Toggle **sounds** under **System →
+Options**, or set `OPTIONS=!sounds` in your personal config. The clips
+cover melee combat, doors, pickups, potions, stairs and splashes.
+The package includes the [sound credits](sfx/CREDITS.txt).
+
+To use image tiles on the native title, open **Options → Commands →
+System → Tileset**, then select **tile_file** and choose a sheet. Select
+**ascii_map** to return to character graphics. Map symbols and colors are
+under **System → Options**.
+
+Put compatible NetHack 5.0 PNG, BMP or GIF sheets in `sys/ps5/tilesets/`.
+The native package copies them to `/app0/tilesets/` for the in-game
+picker. The default sheet is Vanilla NetHack Tiles. For a custom sheet
+with unusual dimensions, set `tile_width` and `tile_height` in the
+player config.
+
+The bundled collection uses the original [Polypiled 5.0 sheets](https://github.com/kafuji/Polypiled/tree/main/public/assets/5.0)
+where available. Absurdly Evil, DawnHack, DuskHack, NetHack Modern, and
+RZTiles come from the [3.6 collection](https://github.com/kafuji/Polypiled/tree/main/public/assets/3.6).
+They were reordered into 40 columns by 58 rows using the
+[`tileto500.py` mapping](https://github.com/horlogeislux/tileto370/blob/e04e8f0b407ad53ea454d111a2c9b944f57694ff/tileto500.py)
+with its redirects for tiles that have no exact 3.6 equivalent.
 
 The title ships its defaults read-only as `/app0/.nethackrc`, built from
 `sys/ps5/nethackrc`. Anything changed in NetHack's options menu (Options →
@@ -129,8 +167,9 @@ every earlier version tag. The catalog's update job then picks the release up.
 
 ### Porting notes: what a native title may and may not do
 
-- **No exit.** `exit()` raises SIGSYS. `ps5main.c` wraps it and shows a
-  "close it from the home screen" screen instead.
+- **Title shutdown.** `ps5main.c` wraps `exit()` and asks the shell to
+  close the title via `sceSystemServiceLoadExec("exit", NULL)`. Replay
+  uses the same service to start a fresh copy of `/app0/eboot.bin`.
 - **Missing or refused C library functions.** These are supplied by
   [mihawk-99's platform layer](https://github.com/mihawk-99/PS5_PayloadSDK)
   (`getcwd`, `opendir`, `access`, `mkstemp`, `isatty`, `fork` and others) or

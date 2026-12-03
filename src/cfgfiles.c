@@ -1974,7 +1974,14 @@ rcfile(void)
         nameval = namesrc = 0; /* revert to default nethackrc */
     }
 
-    config_error_init(TRUE, nameval, nameval ? CONFIG_ERROR_SECURE : FALSE);
+    /* The PS5 title creates this file from its shipped defaults and local
+       player overrides. Report bad lines and keep reading later settings. */
+    config_error_init(TRUE, nameval,
+#ifdef PS5_NATIVE
+                      nameval && !strcmp(nameval, "/download0/nethack/nethackrc.merged")
+                          ? FALSE :
+#endif
+                      (nameval ? CONFIG_ERROR_SECURE : FALSE));
     (void) read_config_file(nameval, set_in_config);
     config_error_done();
     if (xtraopts) {

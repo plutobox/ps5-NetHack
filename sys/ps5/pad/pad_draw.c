@@ -223,8 +223,8 @@ static int badge_width(int b)
 }
 
 /* A button's badge, its top left at (x, y), 32 high; returns its right. */
-static int badge(SDL_Surface *s, SDL_Surface *font, int x, int y, int b,
-                 int gold)
+int ps5_pad_draw_badge(SDL_Surface *s, SDL_Surface *font, int x, int y, int b,
+                       int gold)
 {
     int cx = x + 16, cy = y + 16;
     struct rgba c = gold ? col_gold : col_other;
@@ -358,22 +358,24 @@ static int hints_for(const struct ps5_pad_view *v, struct hint *h)
     if (v->context == PS5_PAD_CTX_MAP && v->layer == PS5_PAD_LAYER_NONE) {
         /* the layers first: they lead to everything else */
         hint_add(h, &n, PS5_PAD_L1, 0, "Items");
-        hint_add(h, &n, PS5_PAD_R1, 0, "Fight & Magic");
+        hint_add(h, &n, PS5_PAD_R1, 0, "Fight/Magic");
     }
     for (i = 0; i < b->count; i++) {
         const struct ps5_pad_binding *r = &b->rows[i];
+        const char *label = r->label;
         int is_dpad = r->button >= PS5_PAD_UP && r->button <= PS5_PAD_RIGHT;
         int is_move = is_dpad && strcmp(r->action.arg, "move") == 0;
 
         if (r->context != v->context || r->layer != v->layer)
             continue;
-        /* the map's strip has room for the face buttons, the triggers and
-           Options; walking, the stick clicks and the touchpad go unhinted */
+        /* Walking and message history leave room for the action hints. */
         if (v->context == PS5_PAD_CTX_MAP && v->layer == PS5_PAD_LAYER_NONE
-            && (is_move || r->button == PS5_PAD_L3 || r->button == PS5_PAD_R3
-                || r->button == PS5_PAD_TOUCHPAD))
+            && (is_move || r->button == PS5_PAD_TOUCHPAD))
             continue;
-        hint_add(h, &n, is_move ? BADGE_DPAD : (int) r->button, 0, r->label);
+        if (v->context == PS5_PAD_CTX_MAP && v->layer == PS5_PAD_LAYER_NONE
+            && r->button == PS5_PAD_CROSS && !strcmp(label, "Act here"))
+            label = "Act";
+        hint_add(h, &n, is_move ? BADGE_DPAD : (int) r->button, 0, label);
     }
     return n;
 }
@@ -392,6 +394,8 @@ static void draw_strip(SDL_Surface *s, SDL_Surface *font, int top,
 {
     struct hint h[MAX_HINTS];
     int n = hints_for(v, h), total = 0, gap = 44, x, y, i;
+    int min_gap = v->context == PS5_PAD_CTX_MAP && !v->radial_open
+                  && v->layer == PS5_PAD_LAYER_NONE ? 8 : 16;
 
     fill(s, 0, top, s->w, s->h - top, col_bar);
     fill(s, 0, top, s->w, 2, col_rule);
@@ -400,7 +404,7 @@ static void draw_strip(SDL_Surface *s, SDL_Surface *font, int top,
         total = 0;
         for (i = 0; i < n; i++)
             total += hint_width(&h[i]);
-        if (n <= 1 || total + 16 * (n - 1) <= s->w - 64)
+        if (n <= 1 || total + min_gap * (n - 1) <= s->w - 64)
             break;
         n--;
     }
@@ -411,7 +415,7 @@ static void draw_strip(SDL_Surface *s, SDL_Surface *font, int top,
     y = top + (s->h - top - GLYPH_H) / 2 + 1;
     for (i = 0; i < n; i++) {
         if (h[i].badge >= 0)
-            x = badge(s, font, x, y, h[i].badge, h[i].gold);
+            x = ps5_pad_draw_badge(s, font, x, y, h[i].badge, h[i].gold);
         if (h[i].label[0])
             x = text(s, font, x + (h[i].badge >= 0 ? 10 : 0), y, h[i].label,
                      col_text);
@@ -470,7 +474,7 @@ static SDL_Rect draw_radial(SDL_Surface *s, SDL_Surface *font, int top,
         if (bx + w > s->w - 8)
             bx = s->w - 8 - w;
         pill(s, bx, by, w, h, dir == v->aim ? col_aimed : col_slice);
-        badge(s, font, bx + 16, by + 10, slot, 0);
+        ps5_pad_draw_badge(s, font, bx + 16, by + 10, slot, 0);
         text(s, font, bx + 16 + 32 + 12, by + 10, sl->label, col_text);
         if (sl->chord[0])
             text(s, font, bx + 16 + 32 + 12, by + 10 + GLYPH_H, sl->chord,

@@ -1,0 +1,36 @@
+                      NetHack 5.0 on PS5
+
+Native title controls
+---------------------
+Move with the D-pad or left stick. Hold L2 to run. Cross acts on
+your square, Square picks up, Circle searches, and Triangle opens
+inventory. Hold L1 for item commands or R1 for fight and magic.
+Press Options to open the command pages and use L1 or R1 to switch
+pages. The button hints at the bottom describe the current controls.
+
+In a menu, use the D-pad or stick to highlight an entry. Cross
+chooses an entry in a single-choice menu or marks it in a list.
+Press Square to confirm a list selection. Circle cancels.
+
+Configuration
+-------------
+On the native title, use Options > Commands > System > Options.
+Changes made in the menu are saved in /data/nethack-ps5/nethackrc.
+You can also edit that file while NetHack is closed. The title
+ships a commented nethackrc.template with examples and loads its
+defaults from /app0/.nethackrc.
+
+For the ELF payload, edit /data/NetHack/.nethackrc. The template
+is also included in that package. Merge the examples you want
+into the existing file.
+
+Map display
+-----------
+On the native title, open System > Tileset and select tile_file
+to choose an image sheet from /app0/tilesets/. Select ascii_map
+to return to character graphics. The ELF payload uses character
+graphics. Use symset for the main dungeon and roguesymset for
+the Rogue level when using character graphics.
+
+For general NetHack options, see "List of game options" and
+"Longer explanation of game options" in the Help menu.

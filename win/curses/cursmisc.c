@@ -7,6 +7,9 @@
 #include "hack.h"
 #include "wincurs.h"
 #include "cursmisc.h"
+#ifdef PS5_NATIVE
+#include "ps5tiles.h"
+#endif
 #include "func_tab.h"
 #include "dlb.h"
 
@@ -640,8 +643,12 @@ void
 curses_move_cursor(winid wid, int x, int y)
 {
     int sx, sy, ex, ey;
-    int xadj = 0;
+    int xadj = 0, map_col = x;
     int yadj = 0;
+#ifdef PS5_NATIVE
+    int text_width, tile_width;
+    boolean redraw;
+#endif
 
 #ifndef PDCURSES
     WINDOW *win = curses_get_nhwin(MAP_WIN);
@@ -657,17 +664,34 @@ curses_move_cursor(winid wid, int x, int y)
 #endif
     curs_x = x + xadj;
     curs_y = y + yadj;
+#ifdef PS5_NATIVE
+    tile_width = ps5_tile_size(&text_width);
+    redraw = curses_map_borders(&sx, &sy, &ex, &ey, x, y);
+    if (tile_width) {
+        --map_col;
+        if (redraw)
+            curses_draw_map(sx, sy, ex, ey);
+    }
+#else
     curses_map_borders(&sx, &sy, &ex, &ey, x, y);
+#endif
 
     if (curses_window_has_border(wid)) {
         curs_x++;
         curs_y++;
     }
 
-    if (x >= sx && x <= ex && y >= sy && y <= ey) {
+    if (map_col >= sx && map_col <= ex && y >= sy && y <= ey) {
         /* map column #0 isn't used; shift column #1 to first screen column */
         curs_x -= (sx + 1);
         curs_y -= sy;
+#ifdef PS5_NATIVE
+        if (tile_width) {
+            int map_x = map_col - sx;
+            curs_x += (map_x * tile_width + tile_width / 2) / text_width
+                      - map_x;
+        }
+#endif
 #ifdef PDCURSES
         move(curs_y, curs_x);
 #else
@@ -1028,6 +1052,15 @@ curses_get_mouse(coordxy *mousex, coordxy *mousey, int *mod)
 
                 /* Account for scroll offset */
                 (void) curses_map_borders(&sx, &sy, &ex, &ey, -1, -1);
+#ifdef PS5_NATIVE
+                {
+                    int text_width, tile_width = ps5_tile_size(&text_width);
+
+                    if (tile_width)
+                        *mousex = ((*mousex - 1) * text_width + text_width / 2)
+                                      / tile_width + 1;
+                }
+#endif
                 *mousex += sx;
                 *mousey += sy;
 

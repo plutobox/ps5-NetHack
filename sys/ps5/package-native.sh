@@ -92,7 +92,7 @@ EOF
 
 # The link inputs: every game object, then the libraries in one group.
 compiler_rt="$(clang-18 --print-resource-dir)/lib/linux/libclang_rt.builtins-x86_64.a"
-libraries=("$pacbrew/lib/libz.a" "$platform"
+libraries=("$pacbrew/lib/libpng.a" "$pacbrew/lib/libz.a" "$platform"
            "$sdl2/lib/libSDL2.a" "$opengl/lib/libPS5OpenGLCore33.a"
            "$sdk/target/lib/libunwind.a" "$sdk/target/lib/libc++abi.a"
            "$sdk/target/lib/libc++.a" "$compiler_rt")
@@ -149,6 +149,7 @@ wraps+=" --wrap=PDC_pump_and_peep"
 # PDCurses naps 50 ms at a time waiting for a key; ps5main.c's version reads
 # the pad every 4 ms meanwhile, so a short press is never missed.
 wraps+=" --wrap=PDC_napms"
+wraps+=" --wrap=PDC_transform_line"
 # native_shims.c resolves relative open() paths against /app0, like
 # ps5-opengl's runtime does for fopen().
 wraps+=" --wrap=open"
@@ -187,15 +188,26 @@ datfiles=(bogusmon data engrave epitaph oracles options rumors help hh cmdhelp
           symbols)
 mkdir -p "$out/root"
 (cd "$host/dat" && cp "${datfiles[@]}" *.lua "$out/root/")
+# Use the current tutorial scripts even when the host data build is cached.
+for tutorial in tut-1.lua tut-2.lua; do
+    { printf 'local tutorial_controls = "dualsense"\n'; cat "$nh/dat/$tutorial"; } \
+        > "$out/root/$tutorial"
+done
 # One game per player rather than ten numbered slots: a title cannot tell
 # whether a lock's process is still alive, so after a game closed from the
 # home screen NetHack offers to recover it instead of using up a slot.
 sed 's/^MAXPLAYERS=.*/MAXPLAYERS=0/' "$nh/sys/unix/sysconf" > "$out/root/sysconf"
 grep -q '^MAXPLAYERS=0$' "$out/root/sysconf" || die "sysconf has no MAXPLAYERS"
 cp "$ps5dir/nethackrc" "$out/root/.nethackrc"
+cp -a "$ps5dir/sfx" "$out/root/"
+cp "$ps5dir/porthelp" "$ps5dir/nethackrc.template" "$out/root/"
 # The controller's bindings (sys/ps5/pad): read at start, the same table
 # is compiled in as the fallback.
 cp "$ps5dir/pad/padbindings.txt" "$out/root/padbindings.txt"
+if [[ -d "$ps5dir/tilesets" ]]; then
+    mkdir -p "$out/root/tilesets"
+    cp -a "$ps5dir/tilesets/." "$out/root/tilesets/"
+fi
 
 # Title metadata and art.
 rm -rf "$out/sce_sys"

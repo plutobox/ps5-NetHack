@@ -156,6 +156,14 @@ static void test_hand_written_lines_kept(void)
     CHECK(strstr(user, "\r") == NULL);
 }
 
+/* Changing a key in a handwritten group preserves the other options. */
+static void test_change_key_in_group(void)
+{
+    CHECK(update("OPTIONS=time\n", "OPTIONS=!time\n",
+                 "OPTIONS=time,showexp\n") == 0);
+    CHECK(strcmp(user, "OPTIONS=showexp\nOPTIONS=!time\n") == 0);
+}
+
 /* A key the player wrote twice by hand ends up once. */
 static void test_duplicate_key_collapses(void)
 {
@@ -265,6 +273,7 @@ static const struct {
     CASE(test_menucolor_added_then_removed),
     CASE(test_default_rule_removed_is_not_written),
     CASE(test_hand_written_lines_kept),
+    CASE(test_change_key_in_group),
     CASE(test_duplicate_key_collapses),
     CASE(test_hilite_status_is_a_list),
     CASE(test_files),

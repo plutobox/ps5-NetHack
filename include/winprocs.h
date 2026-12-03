@@ -311,6 +311,10 @@ struct wc_Opt {
 #define WINDOWPORT(wn) (windowprocs.wp_id == wp_##wn)
 
 /* role selection by player_selection(); this ought to be in the core... */
+#if defined(PS5_CONTROLLER) && defined(CURSES_GRAPHICS)
+extern void curses_set_character_picker(winid, int);
+#endif
+
 #define RS_NAME    0
 #define RS_ROLE    1
 #define RS_RACE    2

@@ -611,6 +611,7 @@ dodrink(void)
         useup(otmp);
         return ECMD_TIME;
     }
+    Soundeffect(se_quaff, 60);
     return dopotion(otmp);
 }
 

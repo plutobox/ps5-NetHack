@@ -1,0 +1,25 @@
+# Optional NetHack 5.0 settings for PS5. Uncomment the examples you want.
+# Native title: /data/nethack-ps5/nethackrc (player overrides).
+# ELF payload: merge these into /data/NetHack/.nethackrc.
+# Edit the file while NetHack is closed. Keep one value per option.
+
+# Character graphics
+#OPTIONS=symset:DECgraphics,roguesymset:RogueEpyx
+#OPTIONS=color,hilite_pet,hilite_pile,lit_corridor
+
+# Map graphics (native title uses PixelHack by default)
+#OPTIONS=ascii_map,!tiled_map
+#OPTIONS=!ascii_map,tiled_map,tile_file:PixelHack.png
+
+# Sound effects
+#OPTIONS=!sounds
+
+# Inventory and messages
+#OPTIONS=perm_invent,msg_window:reversed,msghistory:60
+#OPTIONS=!autopickup,sortloot:full,force_invmenu
+
+# Status display
+#OPTIONS=time,showexp,hitpointbar,statuslines:3
+
+# Recovery
+#OPTIONS=checkpoint,idlecheckpoint

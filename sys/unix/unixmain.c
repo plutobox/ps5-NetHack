@@ -114,6 +114,9 @@ main(int argc, char *argv[])
 #if defined(SND_LIB_MACSOUND)
     soundlibchoice = soundlib_macsound;
     assign_soundlib(soundlibchoice);
+#elif defined(SND_LIB_PS5)
+    soundlibchoice = soundlib_ps5;
+    assign_soundlib(soundlibchoice);
 #endif
 #endif
 

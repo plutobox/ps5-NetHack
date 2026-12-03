@@ -88,7 +88,7 @@ static int optfn_##a(int, int, boolean, char *, char *);
 
 /* this is not reliable because TILES_IN_GLYPHMAP might be defined
  * in a multi-interface binary but not apply to the current interface */
-#ifdef TILES_IN_GLYPHMAP
+#if defined(TILES_IN_GLYPHMAP) && !defined(PS5_NATIVE)
 #define tiled_map_Def On
 #define ascii_map_Def Off
 #else
@@ -761,8 +761,13 @@ static int optfn_##a(int, int, boolean, char *, char *);
     NHOPTB(terrainstatus, Advanced, 0, opt_in, set_in_game,
                 Off, Yes, No, No, NoAlias, &flags.terrainstatus, Term_False,
                 "show hero's location as a status field")
+#ifdef PS5_NATIVE
+    NHOPTC(tile_file, Advanced, 70, opt_in, set_in_game,
+                No, Yes, No, Yes, NoAlias, "choose a tile file")
+#else
     NHOPTC(tile_file, Advanced, 70, opt_in, set_gameview,
                 No, Yes, No, No, NoAlias, "name of tile file")
+#endif
     NHOPTC(tile_height, Advanced, 20, opt_in, set_gameview,
                 Yes, Yes, No, No, NoAlias, "height of tiles")
     NHOPTC(tile_width, Advanced, 20, opt_in, set_gameview,

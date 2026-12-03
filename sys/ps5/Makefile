@@ -16,7 +16,7 @@ HB      := $(SDK)/target/user/homebrew
 OPT     := -O2 -g
 NHDEFS  := -DNOTTYGRAPHICS -DCURSES_GRAPHICS -DDEFAULT_WINDOW_SYS=\"curses\" \
            -DPDCURSES -DNOMAIL -DNOSUSPEND -DNOSHELL -DNOPANICTRACE \
-           -DIDLECHECKPOINT
+           -DIDLECHECKPOINT -DPS5_PORT_HELP -DSND_LIB_PS5
 NHINC   := -Igen -I$(NH)/include -I$(LUA) -I$(PDC)
 SDLINC  := -I$(HB)/include/SDL2 -D_THREAD_SAFE
 
@@ -52,7 +52,7 @@ OBJS := $(addprefix obj/nh/,$(addsuffix .o,$(NHSRC_SRC) $(NHSRC_SHARE) \
           $(NHSRC_UNIX) $(NHSRC_CURS))) \
         $(addprefix obj/lua/,$(addsuffix .o,$(LUASRC))) \
         $(addprefix obj/pdc/,$(addsuffix .o,$(PDCSRC) $(PDCSDLSRC))) \
-        obj/ps5main.o
+        obj/ps5main.o obj/ps5audio.o
 
 LIBS := -L$(HB)/lib -lSDL2main -lSDL2 -lSceSystemService -lSceUserService \
         -lScePad -lSceAudioOut -lSceVideoOut -lSceKeyboard \
@@ -97,6 +97,12 @@ obj/ps5main.o: ps5main.c
 	@mkdir -p $(@D)
 	$(CC) $(OPT) -Wall -I$(PDC)/common $(SDLINC) -c -o $@ $<
 
+obj/ps5audio.o: ps5audio.c gen/date.h Makefile
+	@mkdir -p $(@D)
+	$(CC) $(OPT) $(NHDEFS) $(NHINC) $(SDLINC) -Wall -c -o $@ $<
+
+$(filter obj/nh/%,$(OBJS)): Makefile
+
 # ---- Package: everything NetHack needs at runtime, in one folder ----------
 DATFILES := bogusmon data engrave epitaph oracles options rumors \
   help hh cmdhelp keyhelp history opthelp optmenu usagehlp wizhelp tribute \
@@ -107,10 +113,16 @@ package: nethack.elf
 	mkdir -p pkg/NetHack/sce_sys
 	cp nethack.elf pkg/NetHack/
 	cd $(NHHOST)/dat && cp $(DATFILES) *.lua $(CURDIR)/pkg/NetHack/
+	for tutorial in tut-1.lua tut-2.lua; do \
+	    { printf 'local tutorial_controls = "payload"\n'; cat "$(NH)/dat/$$tutorial"; } \
+	        > "pkg/NetHack/$$tutorial" || exit 1; \
+	done
 	cp $(NH)/sys/unix/sysconf pkg/NetHack/sysconf
 	cp homebrew.js pkg/NetHack/
 	python3 mkicon.py $(PDC)/common/font437.h pkg/NetHack/sce_sys/icon0.png
 	cp nethackrc pkg/NetHack/.nethackrc
+	cp -a sfx pkg/NetHack/
+	cp porthelp nethackrc.template pkg/NetHack/
 	@echo "Package ready in pkg/NetHack"
 
 clean:

@@ -4,13 +4,14 @@
  * NetHack may be freely redistributed.  See license for details.
  */
 
+#ifdef USE_PNG
+#include <png.h>
+#endif
+
 #include "config.h"
 #include "tileset.h"
 
 #ifdef USE_PNG
-
-#include <png.h>
-
 boolean
 read_png_tiles(const char *filename, struct TileSetImage *image)
 {
@@ -19,7 +20,7 @@ read_png_tiles(const char *filename, struct TileSetImage *image)
     png_infop read_end_info = NULL; /* custodial */
 
     FILE *fp;
-    unsigned char header[8];
+    unsigned char header[29]; /* signature through the IHDR interlace byte */
     size_t size, num_pixels;
     unsigned x, y;
     png_bytepp pixels;
@@ -45,18 +46,49 @@ read_png_tiles(const char *filename, struct TileSetImage *image)
     size = fread(header, 1, sizeof(header), fp);
     if (size < sizeof(header)) goto error;
     if (png_sig_cmp(header, 0, sizeof(header)) != 0) goto error;
+    if (fseek(fp, 8L, SEEK_SET) != 0) goto error;
 
     /* Create read info structures */
     read_png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL,
             NULL, NULL);
     if (read_png_ptr == NULL) goto error;
-    if (setjmp(png_jmpbuf(read_png_ptr)) != 0) goto error;
     read_info_ptr = png_create_info_struct(read_png_ptr);
     read_end_info = png_create_info_struct(read_png_ptr);
+    if (!read_info_ptr || !read_end_info) goto error;
+    if (setjmp(png_jmpbuf(read_png_ptr)) != 0) goto error;
 
     /* Link the file we opened to the read info */
     png_init_io(read_png_ptr, fp);
-    png_set_sig_bytes(read_png_ptr, sizeof(header));
+    png_set_sig_bytes(read_png_ptr, 8);
+
+    /* Stream true-color rows directly into the atlas. png_read_png keeps a
+       second decoded image in memory, which is costly for large tile sheets. */
+    if (header[28] == PNG_INTERLACE_NONE
+        && (header[25] == PNG_COLOR_TYPE_RGB
+            || header[25] == PNG_COLOR_TYPE_RGBA)) {
+        png_read_info(read_png_ptr, read_info_ptr);
+        image->width = png_get_image_width(read_png_ptr, read_info_ptr);
+        image->height = png_get_image_height(read_png_ptr, read_info_ptr);
+        if (image->height > UINT_MAX / sizeof(struct Pixel) / image->width)
+            goto error;
+        png_set_strip_16(read_png_ptr);
+        if (header[25] == PNG_COLOR_TYPE_RGB)
+            png_set_add_alpha(read_png_ptr, 255, PNG_FILLER_AFTER);
+        png_read_update_info(read_png_ptr, read_info_ptr);
+        if (png_get_rowbytes(read_png_ptr, read_info_ptr)
+            != image->width * sizeof(struct Pixel))
+            goto error;
+        image->pixels = malloc((size_t) image->width * image->height
+                               * sizeof(struct Pixel));
+        if (!image->pixels)
+            goto error;
+        for (y = 0; y < image->height; ++y)
+            png_read_row(read_png_ptr,
+                         (png_bytep) (image->pixels + (size_t) y * image->width),
+                         NULL);
+        png_read_end(read_png_ptr, read_end_info);
+        goto metadata;
+    }
 
     /* Read the image */
     png_read_png(read_png_ptr, read_info_ptr,
@@ -74,7 +106,7 @@ read_png_tiles(const char *filename, struct TileSetImage *image)
         int num_trans;
 
         png_get_PLTE(read_png_ptr, read_info_ptr, &palette, &palette_size);
-        for (i = 0; i < 256; ++i) {
+        for (i = 0; i < palette_size; ++i) {
             image->palette[i].r = palette[i].red;
             image->palette[i].g = palette[i].green;
             image->palette[i].b = palette[i].blue;
@@ -127,23 +159,28 @@ read_png_tiles(const char *filename, struct TileSetImage *image)
         }
     }
 
+ metadata:
     /* Look for the tile information */
     png_get_text(read_png_ptr, read_info_ptr, &text_chunks, &num_text_chunks);
     for (i = 0; i < num_text_chunks; ++i) {
         if (strcmp(text_chunks[i].key, "NH_image_desc") == 0) {
+            free(image->image_desc);
             image->image_desc = (char *) alloc(text_chunks[i].text_length + 1);
             memcpy(image->image_desc, text_chunks[i].text, text_chunks[i].text_length);
-            text_chunks[i].text[text_chunks[i].text_length] = '\0';
+            image->image_desc[text_chunks[i].text_length] = '\0';
         }
     }
 
     png_destroy_read_struct(&read_png_ptr, &read_info_ptr, &read_end_info);
+    fclose(fp);
     return 1;
 
 error:
     if (read_png_ptr) {
         png_destroy_read_struct(&read_png_ptr, &read_info_ptr, &read_end_info);
     }
+    if (fp)
+        fclose(fp);
     free(image->indexes);
     image->indexes = NULL;
     free(image->pixels);

@@ -19,7 +19,7 @@ map  -  right     pad:move          "Move"          move
 map  -  l2        pad:run           "Run"           move
 map  -  r2        cmd:fire          "Fire"          fight
 map  -  l3        cmd:glance        "Look at"       info
-map  -  r3        cmd:repeat        "Again"         system
+map  -  r3        cmd:glance        "Inspect"       info
 map  -  touchpad  cmd:prevmsg       "Messages"      info
 map  -  options   pad:pages         "Commands"      system
 
@@ -106,6 +106,7 @@ position  -  down      pad:move      "Move"         -
 position  -  left      pad:move      "Move"         -
 position  -  right     pad:move      "Move"         -
 position  -  cross     key:.         "Select"       -
+position  -  r3        pad:inspect   "Inspect"      -
 position  -  l1        key:A         "Interesting"  -
 position  -  r1        key:a         "Interesting"  -
 position  -  l2        key:M         "Monsters"     -
@@ -150,6 +151,7 @@ pages  -  cross     cmd:fire         "Fire"          fight2
 pages  -  square    cmd:enhance      "Enhance"       fight2
 pages  -  circle    cmd:turn         "Turn undead"   fight2
 pages  -  triangle  cmd:monster      "Monster power" fight2
+pages  -  up        cmd:twoweapon    "Two weapons"   fight2
 
 pages  -  cross     cmd:open         "Open"          interact
 pages  -  square    cmd:close        "Close"         interact
@@ -178,5 +180,7 @@ pages  -  right     cmd:prevmsg      "Messages"      info
 
 pages  -  cross     cmd:save         "Save"          system
 pages  -  square    cmd:options      "Options"       system
+pages  -  left      cmd:optionsfull  "Full Options"  system
 pages  -  circle    cmd:help         "Help"          system
 pages  -  triangle  cmd:annotate     "Annotate"      system
+pages  -  up        cmd:tileset      "Tileset"       system

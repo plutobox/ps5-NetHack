@@ -1729,6 +1729,10 @@ extern struct sound_procs qtsound_procs;
 extern struct sound_procs mac68ksound_procs;
 #endif
 
+#ifdef SND_LIB_PS5
+extern struct sound_procs ps5_sound_procs;
+#endif
+
 static struct sound_procs nosound_procs = {
     SOUNDID(nosound),
     0L,
@@ -1781,6 +1785,9 @@ static struct sound_choices {
 #endif
 #ifdef SND_LIB_MAC68KSOUND
     { &mac68ksound_procs },
+#endif
+#ifdef SND_LIB_PS5
+    { &ps5_sound_procs },
 #endif
 };
 

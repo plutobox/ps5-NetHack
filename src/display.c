@@ -2552,8 +2552,12 @@ get_bkglyph_and_framecolor(
 {
     int idx, tmp_bkglyph = GLYPH_UNEXPLORED;
     struct rm *lev = &levl[x][y];
+    boolean tile_background = FALSE;
 
-    if (iflags.use_background_glyph && lev->seenv != 0
+#ifdef PS5_NATIVE
+    tile_background = iflags.wc_tiled_map;
+#endif
+    if ((iflags.use_background_glyph || tile_background) && lev->seenv != 0
         && (gg.gbuf[y][x].glyphinfo.glyph != GLYPH_UNEXPLORED)) {
         switch (lev->typ) {
         case SCORR:
@@ -2601,7 +2605,7 @@ get_bkglyph_and_framecolor(
                 idx = (flags.dark_room && iflags.use_color)
                          ? DARKROOMSYM : S_stone;
         }
-        if (idx != S_room)
+        if (idx != S_room || tile_background)
             tmp_bkglyph = cmap_to_glyph(idx);
     }
     *bkglyph = tmp_bkglyph;

@@ -380,6 +380,7 @@ staticfn void all_options_menucolors(strbuf_t *);
 staticfn void all_options_msgtypes(strbuf_t *);
 staticfn void all_options_apes(strbuf_t *);
 #ifdef PS5_NATIVE
+#include "ps5tiles.h"
 staticfn void ps5_options_snapshot(strbuf_t *);
 staticfn void ps5_options_session_end(strbuf_t *);
 #endif
@@ -4335,6 +4336,25 @@ optfn_tile_file(
     int optidx UNUSED, int req, boolean negated UNUSED,
     char *opts, char *op)
 {
+#ifdef PS5_NATIVE
+    if (req == do_handler) {
+        char *file = ps5_choose_tiles();
+
+        if (!file)
+            return optn_silenterr;
+        if (!ps5_load_tiles(file)) {
+            pline("Unable to load \"%s\" as a NetHack tileset.", file);
+            free(file);
+            return optn_silenterr;
+        }
+        free(iflags.wc_tile_file);
+        iflags.wc_tile_file = file;
+        iflags.wc_ascii_map = FALSE;
+        iflags.wc_tiled_map = TRUE;
+        go.opt_need_redraw = TRUE;
+        return optn_ok;
+    }
+#endif
     if (req == do_init) {
         return optn_ok;
     }
@@ -8541,6 +8561,7 @@ get_option_value(const char *optname, boolean cnfvalid)
             } else if (allopt[i].opttyp == CompOpt && allopt[i].optfn) {
                 int reslt = optn_err;
 
+                retbuf[0] = '\0';
                 reslt = (*allopt[i].optfn)(allopt[i].idx,
                                            cnfvalid ? get_cnf_val : get_val,
                                            FALSE, retbuf, empty_optstr);
@@ -8810,9 +8831,23 @@ term_for_boolean(int idx, boolean *b)
 
 #define HELP_IDX (SIZE(allopt))
 
-/* the #optionsfull command */
-int
-doset(void) /* changing options via menu by Per Liboriussen */
+staticfn boolean
+is_tileset_option(int idx)
+{
+    switch (idx) {
+    case opt_ascii_map:
+    case opt_tiled_map:
+    case opt_tile_file:
+    case opt_tile_width:
+    case opt_tile_height:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+staticfn int
+doset_menu(boolean tileset_only)
 {
     static const char fmtstr_tab_doset[] = "%s%s\t[%s]";
     char fmtstr_doset[sizeof "%s%-15s [%s]   "];
@@ -8824,13 +8859,19 @@ doset(void) /* changing options via menu by Per Liboriussen */
     anything any;
     menu_item *pick_list;
     int indexoffset, startpass, endpass;
-    boolean gavehelp = FALSE, skiphelp = !iflags.cmdassist;
+    boolean gavehelp = FALSE;
+#ifndef PS5_NATIVE
+    boolean skiphelp = !iflags.cmdassist;
+#endif
     int clr = NO_COLOR;
+    int pick_style = tileset_only ? PICK_ONE : PICK_ANY;
 #ifdef PS5_NATIVE
     strbuf_t ps5_before;
+
+    pick_style = PICK_ONE;
 #endif
 
-    if (iflags.menu_requested) {
+    if (iflags.menu_requested && !tileset_only) {
         /* doset_simple() checks for 'm' and calls doset(); clear the
            menu-requested flag to avoid doing that recursively */
         iflags.menu_requested = FALSE;
@@ -8847,8 +8888,17 @@ doset(void) /* changing options via menu by Per Liboriussen */
     tmpwin = create_nhwindow(NHW_MENU);
     start_menu(tmpwin, MENU_BEHAVE_STANDARD);
 
+#ifdef PS5_NATIVE
+    if (!tileset_only) {
+        any = cg.zeroany;
+        any.a_int = HELP_IDX + 1;
+        add_menu(tmpwin, &nul_glyphinfo, &any, '?', 0, ATR_NONE,
+                 clr, "Help with Full Options", MENU_ITEMFLAGS_NONE);
+        add_menu_str(tmpwin, "");
+    }
+#else
     /* offer novices a chance to request helpful [sic] advice */
-    if (!skiphelp) {
+    if (!tileset_only && !skiphelp) {
         /* help text surrounding '?' choice should have exactly one NULL */
         static const char *const helptext[] = {
             "For a brief explanation of how this works, type '?' to select",
@@ -8872,6 +8922,8 @@ doset(void) /* changing options via menu by Per Liboriussen */
         }
     }
 
+#endif
+
 #ifdef notyet /* SYSCF */
     /* XXX I think this is still fragile.  Fixing initial/from_file and/or
        changing the SET_* etc to bitmaps will let me make this better. */
@@ -8891,12 +8943,14 @@ doset(void) /* changing options via menu by Per Liboriussen */
 
     indexoffset = 1;
     any = cg.zeroany;
-    add_menu_heading(tmpwin, "Booleans (selecting will toggle value):");
+    add_menu_heading(tmpwin, tileset_only ? "Map display"
+                          : "Booleans (selecting will toggle value):");
     any.a_int = 0;
     /* first list any other non-modifiable booleans, then modifiable ones */
     for (pass = 0; pass <= 1; pass++)
         for (i = 0; (name = allopt[i].name) != 0; i++)
             if (allopt[i].opttyp == BoolOpt
+                && (!tileset_only || is_tileset_option(i))
                 && (bool_p = allopt[i].addr) != 0
                 && ((allopt[i].setwhere <= set_gameview && pass == 0)
                     || (allopt[i].setwhere >= set_in_game && pass == 1))) {
@@ -8923,12 +8977,13 @@ doset(void) /* changing options via menu by Per Liboriussen */
             }
 
     add_menu_str(tmpwin, "");
-    add_menu_heading(tmpwin,
-                     "Compounds (selecting will prompt for new value):");
+    add_menu_heading(tmpwin, tileset_only ? "Tile image"
+                          : "Compounds (selecting will prompt for new value):");
 
     for (pass = startpass; pass <= endpass; pass++)
         for (i = 0; (name = allopt[i].name) != 0; i++) {
-            if (allopt[i].opttyp != CompOpt)
+            if (allopt[i].opttyp != CompOpt
+                || (tileset_only && !is_tileset_option(i)))
                 continue;
             if ((int) allopt[i].setwhere == pass) {
                 if ((is_wc_option(name) && !wc_supported(name))
@@ -8940,14 +8995,15 @@ doset(void) /* changing options via menu by Per Liboriussen */
             }
         }
 
-    add_menu_str(tmpwin, "");
-    add_menu_heading(tmpwin, "Other settings:");
+    if (!tileset_only) {
+        add_menu_str(tmpwin, "");
+        add_menu_heading(tmpwin, "Other settings:");
 
-    for (pass = startpass; pass <= endpass; pass++)
-        for (i = 0; (name = allopt[i].name) != 0; i++) {
-            if (allopt[i].opttyp != OthrOpt)
-                continue;
-            if ((int) allopt[i].setwhere == pass) {
+        for (pass = startpass; pass <= endpass; pass++)
+            for (i = 0; (name = allopt[i].name) != 0; i++) {
+                if (allopt[i].opttyp != OthrOpt
+                    || (int) allopt[i].setwhere != pass)
+                    continue;
                 if ((is_wc_option(name) && !wc_supported(name))
                     || (is_wc2_option(name) && !wc2_supported(name)))
                     continue;
@@ -8955,19 +9011,26 @@ doset(void) /* changing options via menu by Per Liboriussen */
                 doset_add_menu(tmpwin, name, fmtstr_doset, i,
                                (pass == set_gameview) ? 0 : indexoffset);
             }
-        }
 
-#ifdef PREFIXES_IN_USE
-    add_menu_str(tmpwin, "");
-    add_menu_heading(tmpwin, "Variable playground locations:");
-    for (i = 0; i < PREFIX_COUNT; i++)
-        doset_add_menu(tmpwin, fqn_prefix_names[i], fmtstr_doset, -1, 0);
+#if defined(PREFIXES_IN_USE) && !defined(PS5_NATIVE)
+        add_menu_str(tmpwin, "");
+        add_menu_heading(tmpwin, "Variable playground locations:");
+        for (i = 0; i < PREFIX_COUNT; i++)
+            doset_add_menu(tmpwin, fqn_prefix_names[i], fmtstr_doset, -1, 0);
 #endif
-    end_menu(tmpwin, "Set what options?");
+    }
+    end_menu(tmpwin, tileset_only ? "Tileset options"
+#ifdef PS5_NATIVE
+                          : "Full Options - choose one"
+#else
+                          : "Set what options?"
+#endif
+             );
     go.opt_need_redraw = FALSE;
     go.opt_need_glyph_reset = FALSE;
 
-    if ((pick_cnt = select_menu(tmpwin, PICK_ANY, &pick_list)) > 0) {
+    pick_cnt = select_menu(tmpwin, pick_style, &pick_list);
+    if (pick_cnt > 0) {
         /*
          * Walk down the selection list and either invert the booleans
          * or prompt for new values. In most cases, call parseoptions()
@@ -8977,7 +9040,19 @@ doset(void) /* changing options via menu by Per Liboriussen */
         for (pick_idx = 0; pick_idx < pick_cnt; ++pick_idx) {
             opt_indx = pick_list[pick_idx].item.a_int - 1;
             if (opt_indx == HELP_IDX) {
+#ifdef PS5_NATIVE
+                winid help = create_nhwindow(NHW_TEXT);
+
+                putstr(help, ATR_BOLD, "Full Options");
+                putstr(help, 0, "Use the D-pad to find a setting and Cross to choose it.");
+                putstr(help, 0, "Choosing a true/false setting flips its value immediately.");
+                putstr(help, 0, "Other settings open a picker or prompt for a value.");
+                putstr(help, 0, "Circle closes the menu. Rows without a letter are read-only.");
+                display_nhwindow(help, TRUE);
+                destroy_nhwindow(help);
+#else
                 display_file(OPTMENUHELP, FALSE);
+#endif
                 gavehelp = TRUE;
                 continue; /* just handled '?'; there might be more picks */
             }
@@ -9029,7 +9104,9 @@ doset(void) /* changing options via menu by Per Liboriussen */
     if (pick_cnt == 1 && gavehelp) {
         /* when '?' is only the thing selected, go back and pick all
            over again without it as an available choice second time */
+#ifndef PS5_NATIVE
         skiphelp = TRUE;
+#endif
         gavehelp = FALSE; /* currently True; reset for second pass */
         goto rerun;
     }
@@ -9040,6 +9117,25 @@ doset(void) /* changing options via menu by Per Liboriussen */
 #endif
     return ECMD_OK;
 }
+
+/* the #optionsfull command */
+int
+doset(void)
+{
+    return doset_menu(FALSE);
+}
+
+#ifdef PS5_NATIVE
+int
+doset_tileset(void)
+{
+    if (!wc_supported("tiled_map")) {
+        pline("Tile graphics are unavailable in this build.");
+        return ECMD_OK;
+    }
+    return doset_menu(TRUE);
+}
+#endif
 
 #undef HELP_IDX
 
@@ -9790,7 +9886,8 @@ ps5_options_session_end(strbuf_t *before)
     strbuf_t after;
 
     ps5_options_snapshot(&after);
-    ps5_options_changed(before->str, after.str);
+    if (!ps5_options_changed(before->str, after.str))
+        pline("Options changed for this session, but could not be saved.");
     strbuf_empty(&after);
     strbuf_empty(before);
 }

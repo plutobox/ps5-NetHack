@@ -203,6 +203,11 @@ curses_create_main_windows(void)
         int map_height = (term_rows - border_space);
         int map_width = (term_cols - border_space);
         int statusheight = (iflags.wc2_statuslines < 3) ? 2 : 3;
+#ifdef PS5_NATIVE
+        const int min_message_rows = 3;
+#else
+        const int min_message_rows = 1;
+#endif
         boolean status_vertical = (status_orientation == ALIGN_LEFT
                                    || status_orientation == ALIGN_RIGHT);
         boolean msg_vertical = (message_orientation == ALIGN_LEFT
@@ -250,7 +255,7 @@ curses_create_main_windows(void)
                                 &message_width, &message_height,
                                 message_orientation,
                                 &map_x, &map_y, &map_width, &map_height,
-                                border_space, -1, -25);
+                                border_space, -min_message_rows, -25);
 
         if (map_width > COLNO)
             map_width = COLNO;

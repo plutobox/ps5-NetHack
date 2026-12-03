@@ -184,6 +184,20 @@ static void out_line(struct out *o, const struct line *x)
     out_add(o, "\n", 1);
 }
 
+static void out_option_items(struct out *o, const struct line *items,
+                             size_t count)
+{
+    if (!count)
+        return;
+    out_add(o, "OPTIONS=", 8);
+    for (size_t i = 0; i < count; i++) {
+        if (i)
+            out_add(o, ",", 1);
+        out_add(o, items[i].text, items[i].len);
+    }
+    out_add(o, "\n", 1);
+}
+
 /* ---- update ------------------------------------------------------------- */
 
 static const char header[] =
@@ -247,6 +261,19 @@ int ps5_userrc_update(const char *before, const char *after,
                 }
             if (!replaced)
                 out_line(&o, x);
+        } else if (option_items(x, (struct line[2]) { 0 }, 2) > 1) {
+            struct line items[64];
+            size_t n = option_items(x, items, 64), kept = 0;
+
+            for (j = 0; j < n; j++) {
+                if (!item_key(&items[j], key, sizeof key)
+                    || !lines_find_key(&changes, key))
+                    items[kept++] = items[j];
+            }
+            if (kept == n)
+                out_line(&o, x);
+            else
+                out_option_items(&o, items, kept);
         } else if (x->len && x->text[0] != '#' && lines_has(&b, x)
                    && !lines_has(&a, x)) {
             continue; /* a rule the menu removed */
@@ -402,15 +429,7 @@ int ps5_userrc_merge(const char *defaults_path, const char *user_path,
         }
         out_add(&o, "# changed by the player: ", 25);
         out_line(&o, x);
-        if (kept == 0)
-            continue;
-        out_add(&o, "OPTIONS=", 8);
-        for (j = 0; j < kept; j++) {
-            if (j)
-                out_add(&o, ",", 1);
-            out_add(&o, items[j].text, items[j].len);
-        }
-        out_add(&o, "\n", 1);
+        out_option_items(&o, items, kept);
     }
     if (user[0]) {
         out_add(&o, separator, sizeof separator - 1);

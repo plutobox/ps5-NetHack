@@ -1589,6 +1589,12 @@ really_done(int how)
         raw_print("");
         raw_print("");
     }
+#ifdef PS5_NATIVE
+    if (how < PANICKED) {
+        extern void ps5_offer_replay(void);
+        ps5_offer_replay();
+    }
+#endif
     nh_terminate(EXIT_SUCCESS);
 }
 

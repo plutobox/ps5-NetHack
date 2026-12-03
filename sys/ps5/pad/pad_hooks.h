@@ -47,11 +47,15 @@ extern int ps5_pad_here_trim;
 /* Set by src/cmd.c before its #herecmdmenu/#therecmdmenu menu: that menu,
  * and no other, may show as the context radial. */
 extern int ps5_pad_context_radial_next;
+#define PS5_PAD_ITEM_ACTION_RADIAL 2
+const char *ps5_item_action_label(int action);
 
 /* pad_nethack.c */
 int ps5_pad_nh_resolve(const char *ecname, char *key);
 enum ps5_pad_input ps5_pad_nh_input(void);
 int ps5_pad_nh_number_pad(void);
+extern int ps5_pad_look_cursor;
+char ps5_pad_nh_inspect_key(void);
 
 /* sys/ps5/ps5main.c: a line from the system keyboard; 1 typed, 0
  * cancelled, -1 unavailable. */

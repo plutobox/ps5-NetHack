@@ -4,6 +4,9 @@
 /* NetHack may be freely redistributed.  See license for details. */
 
 #include "hack.h"
+#ifdef PS5_CONTROLLER
+#include "pad_hooks.h"
+#endif
 
 staticfn boolean item_naming_classification(struct obj *, char *, char *);
 staticfn int item_reading_classification(struct obj *, char *);
@@ -40,6 +43,44 @@ enum item_action_actions {
     IA_ZAP_OBJ,
     IA_WHATIS_OBJ, /* '/' specify inventory object */
 };
+
+#ifdef PS5_CONTROLLER
+const char *
+ps5_item_action_label(int action)
+{
+    static const char *const labels[] = {
+        [IA_UNWIELD] = "Unwield",
+        [IA_APPLY_OBJ] = "Apply",
+        [IA_DIP_OBJ] = "Dip",
+        [IA_NAME_OBJ] = "Name item",
+        [IA_NAME_OTYP] = "Name type",
+        [IA_DROP_OBJ] = "Drop",
+        [IA_EAT_OBJ] = "Eat",
+        [IA_ENGRAVE_OBJ] = "Engrave",
+        [IA_FIRE_OBJ] = "Fire",
+        [IA_ADJUST_OBJ] = "Change letter",
+        [IA_ADJUST_STACK] = "Split stack",
+        [IA_SACRIFICE] = "Offer",
+        [IA_BUY_OBJ] = "Pay",
+        [IA_QUAFF_OBJ] = "Drink",
+        [IA_QUIVER_OBJ] = "Quiver",
+        [IA_READ_OBJ] = "Read",
+        [IA_RUB_OBJ] = "Rub",
+        [IA_THROW_OBJ] = "Throw",
+        [IA_TAKEOFF_OBJ] = "Take off",
+        [IA_TIP_CONTAINER] = "Tip out",
+        [IA_INVOKE_OBJ] = "Invoke",
+        [IA_WIELD_OBJ] = "Wield",
+        [IA_WEAR_OBJ] = "Wear",
+        [IA_SWAPWEAPON] = "Swap weapon",
+        [IA_TWOWEAPON] = "Two-weapon",
+        [IA_ZAP_OBJ] = "Zap",
+        [IA_WHATIS_OBJ] = "Look up",
+    };
+
+    return action > IA_NONE && action < SIZE(labels) ? labels[action] : NULL;
+}
+#endif
 
 /* construct text for the menu entries for IA_NAME_OBJ and IA_NAME_OTYP */
 staticfn boolean
@@ -273,6 +314,53 @@ itemactions_pushkeys(struct obj *otmp, int act)
     }
 }
 
+boolean
+item_equipment_stats(struct obj *otmp, char *buf, boolean compact)
+{
+    const struct objclass *kind = &objects[otmp->otyp];
+    boolean worn_armor = otmp->oclass == ARMOR_CLASS
+                         && (otmp->owornmask & W_ARMOR) != 0;
+
+    if (!otmp->dknown && !worn_armor)
+        return FALSE;
+    if (!kind->oc_name_known && !(worn_armor && otmp->known))
+        return FALSE;
+
+    if (otmp->oclass == ARMOR_CLASS) {
+        int protection = otmp->known ? ARM_BONUS(otmp) : kind->a_ac;
+
+        if (compact)
+            Sprintf(buf, "%sAC %+d", otmp->known ? "" : "Base ", -protection);
+        else if (!otmp->known)
+            Sprintf(buf, "Armor: base AC reduction %d", protection);
+        else if (protection)
+            Sprintf(buf, "Armor: %s AC by %d",
+                    protection > 0 ? "lowers" : "raises", abs(protection));
+        else
+            Strcpy(buf, "Armor: no AC change");
+    } else if (otmp->oclass == WEAPON_CLASS || is_weptool(otmp)) {
+        char small[32], large[32];
+
+        if (is_launcher(otmp)) {
+            Strcpy(buf, compact ? "Damage from ammo"
+                                : "Launcher: base damage comes from ammo");
+        } else {
+            weapon_base_damage(otmp->otyp, FALSE, small);
+            weapon_base_damage(otmp->otyp, TRUE, large);
+            if (compact && !strcmp(small, large))
+                Sprintf(buf, "Base dmg %s", small);
+            else if (compact)
+                Sprintf(buf, "Base dmg %s small, %s large", small, large);
+            else
+                Sprintf(buf, "Base damage: %s vs small, %s vs large",
+                        small, large);
+        }
+    } else {
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* Show menu of possible actions hero could do with item otmp */
 int
 itemactions(struct obj *otmp)
@@ -287,6 +375,9 @@ itemactions(struct obj *otmp)
 
     win = create_nhwindow(NHW_MENU);
     start_menu(win, MENU_BEHAVE_STANDARD);
+
+    if (item_equipment_stats(otmp, buf, FALSE))
+        add_menu_str(win, buf);
 
     /* -: unwield; picking current weapon offers an opportunity for 'w-'
        to wield bare/gloved hands; likewise for 'Q-' with quivered item(s) */
@@ -706,7 +797,13 @@ itemactions(struct obj *otmp)
     Sprintf(buf, "Do what with %s?", the(cxname(otmp)));
     end_menu(win, buf);
 
+#ifdef PS5_CONTROLLER
+    ps5_pad_context_radial_next = PS5_PAD_ITEM_ACTION_RADIAL;
+#endif
     n = select_menu(win, PICK_ONE, &selected);
+#ifdef PS5_CONTROLLER
+    ps5_pad_context_radial_next = 0;
+#endif
 
     if (n > 0) {
         act = selected[0].item.a_int;

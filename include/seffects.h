@@ -209,6 +209,15 @@
     seffect(yelp),
     seffect(zap),
     seffect(zap_then_explosion),
+    seffect(door_close),
+    seffect(melee_hit),
+    seffect(melee_kill),
+    seffect(melee_miss),
+    seffect(pickup_gold),
+    seffect(pickup_item),
+    seffect(quaff),
+    seffect(stairs_up),
+    seffect(stairs_down),
 #undef seffect
 #endif   /* SEFFECTS_ENUM || SEFFECTS_AUTOMAP */
 
